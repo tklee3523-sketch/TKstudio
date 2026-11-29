@@ -27,7 +27,7 @@ interface Project {
   tags: string[];
 }
 
-const STORAGE_KEY = 'portfolio_projects_v12';
+const STORAGE_KEY = 'portfolio_projects_v13';
 
 const getYouTubeId = (url: string) => {
   const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
@@ -61,7 +61,7 @@ const DEFAULT_PROJECTS: Project[] = [
   },
   {
     "id": "c1",
-    "title": "직접 출연하는 맛집 리뷰 영상",
+    "title": "직접 출연하는\n맛집 리뷰 영상",
     "category": "creative",
     "description": "",
     "thumbnail": "/assets/aistudio/_DF328C69-4B63-4E88-B681-4285651AED33__66e25661.png",
@@ -79,7 +79,7 @@ const DEFAULT_PROJECTS: Project[] = [
   },
   {
     "id": "m1",
-    "title": "현업으로 하고있는 교육영상 제작 포트폴리오",
+    "title": "현업으로 하고있는\n교육영상 포트폴리오",
     "category": "motion",
     "description": "",
     "thumbnail": "https://img.youtube.com/vi/VMWF5mPE1m4/hqdefault.jpg",
@@ -168,7 +168,7 @@ const ProjectCard = ({
           ))}
         </div>
         
-        <h3 className="text-xl font-display font-medium mb-3 group-hover:text-white transition-colors">
+        <h3 className="text-xl font-display font-medium mb-3 group-hover:text-white transition-colors whitespace-pre-line">
           {project.title}
         </h3>
         
