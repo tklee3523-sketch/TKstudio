@@ -27,7 +27,7 @@ interface Project {
   tags: string[];
 }
 
-const STORAGE_KEY = 'portfolio_projects_v10';
+const STORAGE_KEY = 'portfolio_projects_v11';
 
 const getYouTubeId = (url: string) => {
   const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
@@ -65,7 +65,7 @@ const DEFAULT_PROJECTS: Project[] = [
     "category": "creative",
     "description": "",
     "thumbnail": "https://img.youtube.com/vi/kWRQzlBL9tM/hqdefault.jpg",
-    "link": "https://www.instagram.com/reel/DAStm4DgFwa/?utm_source=ig_web_copy_link&igsh=MzRlODBiNWFlZA==",
+    "link": "https://www.instagram.com/reel/DAStm4DgFwa/",
     "tags": []
   },
   {
@@ -123,70 +123,87 @@ const ProjectCard = ({
 }) => {
   const [isHovered, setIsHovered] = useState(false);
 
+  const cardInner = (
+    <>
+      <div className="aspect-video relative overflow-hidden bg-zinc-900">
+        <img 
+          src={getThumbnailUrl(project)} 
+          alt={project.title}
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+          onError={(e) => {
+            const target = e.target as HTMLImageElement;
+            // Fallback to a placeholder if the image fails to load
+            target.src = 'https://images.unsplash.com/photo-1492724441997-5dc865305da7?auto=format&fit=crop&q=80&w=800';
+          }}
+        />
+        <div className="absolute inset-0 bg-linear-to-t from-[#0a0a0a] via-transparent to-transparent opacity-60" />
+        
+        <AnimatePresence>
+          {isHovered && (
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
+            >
+              <div className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-2xl">
+                {isAdmin ? <Layers className="w-6 h-6" /> : <Play className="w-6 h-6 fill-current ml-1" />}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="absolute bottom-4 right-4 text-[10px] uppercase font-mono tracking-wider text-zinc-400 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          {isAdmin ? 'Edit Details' : 'Watch Now'} <ExternalLink className="w-3 h-3" />
+        </div>
+      </div>
+
+      <div className="p-6 text-center">
+        <div className="flex flex-wrap justify-center gap-2 mb-4">
+          {project.tags?.map(tag => tag && (
+            <span key={tag} className="text-[10px] font-mono font-medium uppercase tracking-wider px-2 py-0.5 rounded-sm bg-zinc-800 text-zinc-400">
+              {tag}
+            </span>
+          ))}
+        </div>
+        
+        <h3 className="text-xl font-display font-medium mb-3 group-hover:text-white transition-colors">
+          {project.title}
+        </h3>
+        
+        <p className="text-sm text-zinc-400 mb-2 line-clamp-2 mx-auto max-w-xs">
+          {project.description}
+        </p>
+      </div>
+    </>
+  );
+
   return (
     <div className="relative group">
-      <motion.div 
-        layout
-        onClick={() => {
-            if (isAdmin) onEdit();
-            else window.open(project.link, '_blank');
-        }}
-        className={`relative block glass rounded-2xl overflow-hidden cursor-pointer`}
-        onHoverStart={() => setIsHovered(true)}
-        onHoverEnd={() => setIsHovered(false)}
-      >
-        <div className="aspect-video relative overflow-hidden bg-zinc-900">
-          <img 
-            src={getThumbnailUrl(project)} 
-            alt={project.title}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-            onError={(e) => {
-              const target = e.target as HTMLImageElement;
-              // Fallback to a placeholder if the image fails to load
-              target.src = 'https://images.unsplash.com/photo-1492724441997-5dc865305da7?auto=format&fit=crop&q=80&w=800';
-            }}
-          />
-          <div className="absolute inset-0 bg-linear-to-t from-[#0a0a0a] via-transparent to-transparent opacity-60" />
-          
-          <AnimatePresence>
-            {isHovered && (
-              <motion.div 
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
-              >
-                <div className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-2xl">
-                  {isAdmin ? <Layers className="w-6 h-6" /> : <Play className="w-6 h-6 fill-current ml-1" />}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <div className="absolute bottom-4 right-4 text-[10px] uppercase font-mono tracking-wider text-zinc-400 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            {isAdmin ? 'Edit Details' : 'Watch Now'} <ExternalLink className="w-3 h-3" />
-          </div>
-        </div>
-
-        <div className="p-6 text-center">
-          <div className="flex flex-wrap justify-center gap-2 mb-4">
-            {project.tags?.map(tag => tag && (
-              <span key={tag} className="text-[10px] font-mono font-medium uppercase tracking-wider px-2 py-0.5 rounded-sm bg-zinc-800 text-zinc-400">
-                {tag}
-              </span>
-            ))}
-          </div>
-          
-          <h3 className="text-xl font-display font-medium mb-3 group-hover:text-white transition-colors">
-            {project.title}
-          </h3>
-          
-          <p className="text-sm text-zinc-400 mb-2 line-clamp-2 mx-auto max-w-xs">
-            {project.description}
-          </p>
-        </div>
-      </motion.div>
+      {isAdmin ? (
+        <motion.div 
+          layout
+          onClick={onEdit}
+          className="relative block glass rounded-2xl overflow-hidden cursor-pointer"
+          onHoverStart={() => setIsHovered(true)}
+          onHoverEnd={() => setIsHovered(false)}
+        >
+          {cardInner}
+        </motion.div>
+      ) : (
+        <motion.a 
+          layout
+          href={project.link}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="relative block glass rounded-2xl overflow-hidden cursor-pointer"
+          onHoverStart={() => setIsHovered(true)}
+          onHoverEnd={() => setIsHovered(false)}
+        >
+          {cardInner}
+        </motion.a>
+      )}
 
       {isAdmin && (
         <button 
