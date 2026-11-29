@@ -11,7 +11,8 @@ import {
   Trash2,
   Copy,
   Check,
-  Instagram
+  Instagram,
+  Film
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -19,14 +20,14 @@ import { useEffect, useState } from 'react';
 interface Project {
   id: string;
   title: string;
-  category: 'journalist' | 'creative' | 'motion';
+  category: 'journalist' | 'creative' | 'motion' | 'solo';
   description: string;
   thumbnail: string;
   link: string;
   tags: string[];
 }
 
-const STORAGE_KEY = 'portfolio_projects_v8';
+const STORAGE_KEY = 'portfolio_projects_v10';
 
 const getYouTubeId = (url: string) => {
   const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
@@ -49,6 +50,15 @@ const getThumbnailUrl = (project: Project) => {
 };
 
 const DEFAULT_PROJECTS: Project[] = [
+  {
+    "id": "s1",
+    "title": "기획·촬영·편집 단독 진행",
+    "category": "solo",
+    "description": "",
+    "thumbnail": "/assets/aistudio/_____________11a110c5.png",
+    "link": "https://youtu.be/nP6Vxgnw_JM?si=1LgZCVtj2N_-jddc",
+    "tags": []
+  },
   {
     "id": "c1",
     "title": "당시 트렌드를 반영한 숏폼 리뷰 영상",
@@ -194,7 +204,7 @@ const ProjectCard = ({
 };
 
 export default function App() {
-  const [filter, setFilter] = useState<Project['category']>('creative');
+  const [filter, setFilter] = useState<Project['category']>('solo');
   const [projects, setProjects] = useState<Project[]>(DEFAULT_PROJECTS);
   const [isAdmin, setIsAdmin] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -299,9 +309,25 @@ export default function App() {
   };
 
   const categories = [
-    { id: 'creative', label: 'Creative', icon: Heart },
-    { id: 'journalist', label: 'Video Journalist', icon: Tv },
-    { id: 'motion', label: 'Motion & 2D', icon: Zap },
+    { id: 'solo', label: 'Production', icon: Film },
+    { 
+      id: 'creative', 
+      label: 'Short Form', 
+      icon: Heart,
+      moreLink: 'https://www.instagram.com/biggam_couple/reels/'
+    },
+    { 
+      id: 'journalist', 
+      label: 'Video Journalist', 
+      icon: Tv,
+      moreLink: 'https://youtube.com/playlist?list=PLzblbroPB2mAHkZIfTy3tnldp6U2LHedf&si=43TirWBZ_jvX8PLQ'
+    },
+    { 
+      id: 'motion', 
+      label: 'Motion & 2D', 
+      icon: Zap,
+      moreLink: 'https://www.youtube.com/@peter_tk_lee/videos'
+    },
   ];
 
   const editingProject = projects.find(p => p.id === editingId);
@@ -475,7 +501,7 @@ export default function App() {
       </header>
 
       <main className="container mx-auto px-6 pb-32">
-        <div className={`grid grid-cols-3 md:flex items-center justify-center gap-1.5 md:gap-2 mb-24 sticky top-8 z-40 p-2 glass rounded-2xl md:rounded-full w-full max-w-md md:max-w-none md:w-fit mx-auto transition-all duration-300 ${isVisible ? 'translate-y-0 opacity-100' : '-translate-y-20 opacity-0 pointer-events-none'}`}>
+        <div className={`grid grid-cols-2 md:flex items-center justify-center gap-1.5 md:gap-2 mb-24 sticky top-8 z-40 p-2 glass rounded-2xl md:rounded-full w-full max-w-md md:max-w-none md:w-fit mx-auto transition-all duration-300 ${isVisible ? 'translate-y-0 opacity-100' : '-translate-y-20 opacity-0 pointer-events-none'}`}>
           {categories.map((cat) => (
             <button
               key={cat.id}
@@ -510,29 +536,57 @@ export default function App() {
                     subtitle={
                         cat.id === 'creative' ? '트렌드를 반영하는 개인 프로젝트.' :
                         cat.id === 'journalist' ? '3개월간 200여개의 현장영상 제작.' :
-                        '교육용 영상 제작으로 다져진 모션 그래픽까지.'
+                        cat.id === 'motion' ? '교육용 영상 제작으로 다져진 모션 그래픽까지.' :
+                        '기획부터 촬영, 편집까지 전 과정을 단독으로 진행한 영상 프로젝트.'
                     }
                     colorClass={
                         cat.id === 'creative' ? 'bg-rose-500' : 
                         cat.id === 'journalist' ? 'bg-blue-500' : 
-                        'bg-amber-500'
+                        cat.id === 'motion' ? 'bg-amber-500' :
+                        'bg-emerald-500'
                     }
                   />
-                  <div className="flex flex-wrap justify-center gap-8">
-                    {projects.filter(p => p.category === cat.id).map(project => (
-                      <div 
-                        key={project.id} 
-                        className="w-full md:w-[calc(50%-1rem)] lg:w-[calc(33.33%-1.5rem)] max-w-sm"
+                  {projects.filter(p => p.category === cat.id).length > 0 ? (
+                    <div className="flex flex-wrap justify-center gap-8">
+                      {projects.filter(p => p.category === cat.id).map(project => (
+                        <div 
+                          key={project.id} 
+                          className="w-full md:w-[calc(50%-1rem)] lg:w-[calc(33.33%-1.5rem)] max-w-sm"
+                        >
+                          <ProjectCard 
+                            project={project} 
+                            isAdmin={isAdmin}
+                            onEdit={() => setEditingId(project.id)} 
+                            onDelete={() => handleDelete(project.id)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="max-w-md mx-auto glass rounded-2xl p-10 text-center border border-white/5">
+                      <p className="text-zinc-400 text-sm">
+                        아직 등록된 프로젝트가 없습니다.
+                      </p>
+                      {isAdmin && (
+                        <p className="text-zinc-500 text-xs mt-2">
+                          우측 하단 + 버튼을 눌러 영상을 추가해 보세요.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {cat.moreLink && (
+                    <div className="mt-14 flex justify-center">
+                      <a
+                        href={cat.moreLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full glass border border-white/10 text-sm font-medium text-zinc-200 hover:text-black hover:bg-zinc-100 transition-all duration-300 shadow-lg group"
                       >
-                        <ProjectCard 
-                          project={project} 
-                          isAdmin={isAdmin}
-                          onEdit={() => setEditingId(project.id)} 
-                          onDelete={() => handleDelete(project.id)}
-                        />
-                      </div>
-                    ))}
-                  </div>
+                        <span>더보기</span>
+                        <ExternalLink className="w-4 h-4 text-zinc-400 group-hover:text-black transition-colors" />
+                      </a>
+                    </div>
+                  )}
                </section>
             ))}
           </motion.div>
