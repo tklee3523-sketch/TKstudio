@@ -27,7 +27,7 @@ interface Project {
   tags: string[];
 }
 
-const STORAGE_KEY = 'portfolio_projects_v11';
+const STORAGE_KEY = 'portfolio_projects_v12';
 
 const getYouTubeId = (url: string) => {
   const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
@@ -61,11 +61,11 @@ const DEFAULT_PROJECTS: Project[] = [
   },
   {
     "id": "c1",
-    "title": "당시 트렌드를 반영한 숏폼 리뷰 영상",
+    "title": "직접 출연하는 맛집 리뷰 영상",
     "category": "creative",
     "description": "",
-    "thumbnail": "https://img.youtube.com/vi/kWRQzlBL9tM/hqdefault.jpg",
-    "link": "https://www.instagram.com/reel/DAStm4DgFwa/",
+    "thumbnail": "/assets/aistudio/_DF328C69-4B63-4E88-B681-4285651AED33__66e25661.png",
+    "link": "https://youtube.com/shorts/2gHBoqwmkmM?si=meHIganLjXkFlIc1",
     "tags": []
   },
   {
@@ -125,7 +125,7 @@ const ProjectCard = ({
 
   const cardInner = (
     <>
-      <div className="aspect-video relative overflow-hidden bg-zinc-900">
+      <div className={`${project.category === 'creative' ? 'aspect-[9/16]' : 'aspect-video'} relative overflow-hidden bg-zinc-900`}>
         <img 
           src={getThumbnailUrl(project)} 
           alt={project.title}
@@ -331,7 +331,7 @@ export default function App() {
       id: 'creative', 
       label: 'Short Form', 
       icon: Heart,
-      moreLink: 'https://www.instagram.com/biggam_couple/reels/'
+      moreLink: 'https://www.youtube.com/@biggam_couple/shorts'
     },
     { 
       id: 'journalist', 
@@ -568,7 +568,11 @@ export default function App() {
                       {projects.filter(p => p.category === cat.id).map(project => (
                         <div 
                           key={project.id} 
-                          className="w-full md:w-[calc(50%-1rem)] lg:w-[calc(33.33%-1.5rem)] max-w-sm"
+                          className={
+                            cat.id === 'creative'
+                              ? 'w-full max-w-[280px]'
+                              : 'w-full md:w-[calc(50%-1rem)] lg:w-[calc(33.33%-1.5rem)] max-w-sm'
+                          }
                         >
                           <ProjectCard 
                             project={project} 
