@@ -360,6 +360,7 @@ export function App() {
               currentTime={currentTime}
               totalDuration={totalDuration}
               isPlaying={isPlaying}
+              onSetPlaying={setIsPlaying}
               onTogglePlay={() => setIsPlaying((prev) => !prev)}
               onPrevClip={() => handleShuttle(-1)}
               onNextClip={() => handleShuttle(1)}

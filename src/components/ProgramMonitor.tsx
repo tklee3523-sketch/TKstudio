@@ -22,29 +22,33 @@ interface ProgramMonitorProps {
   currentTime: number;
   totalDuration: number;
   isPlaying: boolean;
+  onSetPlaying: (playing: boolean) => void;
   onTogglePlay: () => void;
   onPrevClip: () => void;
   onNextClip: () => void;
   onOpenModal: (clip: TimelineClip) => void;
 }
 
-const CONTROLS_AUTO_HIDE_MS = 2200;
+const EXTERNAL_SYNC_GUARD_MS = 350;
 
 export function ProgramMonitor({
   activeClip,
   currentTime,
   totalDuration,
   isPlaying,
+  onSetPlaying,
   onTogglePlay,
   onPrevClip,
   onNextClip,
   onOpenModal,
 }: ProgramMonitorProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const hideTimerRef = useRef<number | null>(null);
+  const isPlayingRef = useRef(isPlaying);
+  const hasStartedRef = useRef(false);
+  const lastCommandAtRef = useRef(0);
+  const lastSyncedFromYoutubeRef = useRef<boolean | null>(null);
 
-  const [controlsVisible, setControlsVisible] = useState(false);
-  const [iframePlaying, setIframePlaying] = useState(false);
+  isPlayingRef.current = isPlaying;
 
   // Debounce YouTube iframe mounting slightly so rapid timeline clicks/scrubbing stay smooth.
   const [debouncedClipId, setDebouncedClipId] = useState<string | null>(
@@ -52,7 +56,8 @@ export function ProgramMonitor({
   );
 
   useEffect(() => {
-    setIframePlaying(false);
+    hasStartedRef.current = false;
+    lastSyncedFromYoutubeRef.current = null;
     if (!activeClip) {
       setDebouncedClipId(null);
       return;
@@ -63,48 +68,8 @@ export function ProgramMonitor({
     return () => window.clearTimeout(timer);
   }, [activeClip?.id]);
 
-  const clearHideTimer = useCallback(() => {
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleHide = useCallback(() => {
-    clearHideTimer();
-    hideTimerRef.current = window.setTimeout(() => {
-      setControlsVisible(false);
-      hideTimerRef.current = null;
-    }, CONTROLS_AUTO_HIDE_MS);
-  }, [clearHideTimer]);
-
-  const revealControls = useCallback(
-    (autoHide: boolean) => {
-      setControlsVisible(true);
-      if (autoHide) {
-        scheduleHide();
-      } else {
-        clearHideTimer();
-      }
-    },
-    [scheduleHide, clearHideTimer],
-  );
-
-  // Keep controls visible while paused; auto-hide after timeout once playing resumes.
-  useEffect(() => {
-    if (!isPlaying) {
-      clearHideTimer();
-      setControlsVisible(true);
-    } else if (controlsVisible) {
-      scheduleHide();
-    }
-  }, [isPlaying, controlsVisible, clearHideTimer, scheduleHide]);
-
-  useEffect(() => {
-    return () => clearHideTimer();
-  }, [clearHideTimer]);
-
   const syncYoutubePlayback = useCallback((playing: boolean) => {
+    lastCommandAtRef.current = performance.now();
     sendYoutubeCommand(
       iframeRef.current,
       playing ? 'playVideo' : 'pauseVideo',
@@ -115,14 +80,14 @@ export function ProgramMonitor({
     const iframe = iframeRef.current;
     if (!iframe) return;
     initYoutubePlayerBridge(iframe, 101);
-    if (!isPlaying) {
+    if (!isPlayingRef.current) {
       syncYoutubePlayback(false);
     }
     window.setTimeout(() => disableYoutubeCaptions(iframeRef.current), 500);
     window.setTimeout(() => disableYoutubeCaptions(iframeRef.current), 1500);
-  }, [isPlaying, syncYoutubePlayback]);
+  }, [syncYoutubePlayback]);
 
-  // Disable captions again when YouTube finishes loading or begins playback
+  // Listen to native YouTube player events (tap/click play, pause, end) and sync with timeline
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (
@@ -152,25 +117,55 @@ export function ProgramMonitor({
             ? data.info.playerState
             : undefined;
 
-      if (state === 1) {
-        setIframePlaying(true);
-        disableYoutubeCaptions(iframeRef.current);
-      } else if (state === 0) {
-        setIframePlaying(false);
-      } else if (
+      if (
         data.event === 'onReady' ||
         data.event === 'initialDelivery' ||
         state === 3
       ) {
         disableYoutubeCaptions(iframeRef.current);
       }
+
+      if (typeof state !== 'number') return;
+
+      // Ignore transient echoes immediately after an external play/pause command
+      const withinCommandGuard =
+        performance.now() - lastCommandAtRef.current < EXTERNAL_SYNC_GUARD_MS;
+
+      if (state === 1) {
+        hasStartedRef.current = true;
+        disableYoutubeCaptions(iframeRef.current);
+        if (!withinCommandGuard && !isPlayingRef.current) {
+          lastSyncedFromYoutubeRef.current = true;
+          onSetPlaying(true);
+        }
+      } else if (state === 2) {
+        if (
+          !withinCommandGuard &&
+          hasStartedRef.current &&
+          isPlayingRef.current
+        ) {
+          lastSyncedFromYoutubeRef.current = false;
+          onSetPlaying(false);
+        }
+      } else if (state === 0) {
+        // Loop preview seamlessly when a short clip finishes inside its timeline segment
+        if (isPlayingRef.current) {
+          sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
+          syncYoutubePlayback(true);
+        }
+      }
     };
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [debouncedClipId]);
+  }, [debouncedClipId, onSetPlaying, syncYoutubePlayback]);
 
+  // Push app-initiated play/pause changes (Space/K, transport buttons, timeline clicks) to YouTube
   useEffect(() => {
+    if (lastSyncedFromYoutubeRef.current === isPlaying) {
+      lastSyncedFromYoutubeRef.current = null;
+      return;
+    }
     syncYoutubePlayback(isPlaying);
   }, [isPlaying, debouncedClipId, syncYoutubePlayback]);
 
@@ -200,7 +195,6 @@ export function ProgramMonitor({
 
   const isVertical = activeClip.aspect === '9:16';
   const showIframe = debouncedClipId === activeClip.id;
-  const shouldShowControls = !isPlaying || controlsVisible;
   const clipProgress = Math.min(
     100,
     Math.max(
@@ -210,12 +204,6 @@ export function ProgramMonitor({
         100,
     ),
   );
-
-  const handleViewportClick = () => {
-    const nextPlaying = !isPlaying;
-    onTogglePlay();
-    revealControls(nextPlaying);
-  };
 
   return (
     <section
@@ -243,44 +231,25 @@ export function ProgramMonitor({
         </div>
 
         <div className="flex items-center gap-2.5">
-          <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
+          <span className="hidden items-center gap-1 font-mono text-[10px] text-zinc-400 sm:inline-flex">
             <VolumeX className="h-3 w-3 text-[#E5484D]" />
-            <span className="hidden sm:inline">MUTED PREVIEW</span>
+            <span>MUTED PREVIEW</span>
           </span>
+
+          <button
+            type="button"
+            onClick={() => onOpenModal(activeClip)}
+            aria-label={`Open ${activeClip.title} with sound`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/6 px-2.5 py-1 font-mono text-[10px] font-medium text-zinc-100 transition-colors hover:border-white/35 hover:bg-white/12"
+          >
+            <Maximize2 className="h-3 w-3 text-[#E5484D]" />
+            <span>Watch with Sound</span>
+          </button>
         </div>
       </div>
 
-      {/* Main Viewport: click/tap anywhere to toggle Play/Pause; mouse hover or click reveals controls and auto-hides while playing */}
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={handleViewportClick}
-        onPointerEnter={(event) => {
-          if (event.pointerType === 'mouse') {
-            revealControls(isPlaying);
-          }
-        }}
-        onPointerMove={(event) => {
-          if (event.pointerType === 'mouse') {
-            revealControls(isPlaying);
-          }
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType === 'mouse' && isPlaying) {
-            clearHideTimer();
-            setControlsVisible(false);
-          }
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            handleViewportClick();
-          }
-        }}
-        aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
-        className="relative aspect-video w-full cursor-pointer select-none overflow-hidden bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
-      >
-        {/* Background Thumbnail & YouTube Embed Layer */}
+      {/* Main Viewport: Native YouTube Embed directly interactive (touch/click synced with timeline) */}
+      <div className="relative aspect-video w-full overflow-hidden bg-black">
         {isVertical ? (
           <div className="relative flex h-full w-full items-center justify-center bg-[#060608]">
             {/* Subtle blurred ambient backdrop */}
@@ -310,10 +279,9 @@ export function ProgramMonitor({
                   title={`${activeClip.title} muted preview`}
                   referrerPolicy="strict-origin-when-cross-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
                   onLoad={handleIframeLoad}
-                  className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-200 ${
-                    iframePlaying ? 'opacity-100' : 'opacity-0'
-                  }`}
+                  className="absolute inset-0 h-full w-full border-0"
                 />
               )}
             </div>
@@ -335,107 +303,16 @@ export function ProgramMonitor({
                 title={`${activeClip.title} muted preview`}
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
                 onLoad={handleIframeLoad}
-                className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-200 ${
-                  iframePlaying ? 'opacity-100' : 'opacity-0'
-                }`}
+                className="absolute inset-0 h-full w-full border-0"
               />
             )}
           </div>
         )}
 
-        {/* Subtle Broadcast Safe-Area Corner Guides */}
-        <div className="pointer-events-none absolute inset-3 z-20 sm:inset-4">
-          <span className="absolute left-0 top-0 h-3 w-3 border-l border-t border-white/25" />
-          <span className="absolute right-0 top-0 h-3 w-3 border-r border-t border-white/25" />
-          <span className="absolute bottom-0 left-0 h-3 w-3 border-b border-l border-white/25" />
-          <span className="absolute bottom-0 right-0 h-3 w-3 border-b border-r border-white/25" />
-        </div>
-
-        {/* Center Video Player Controls Overlay:
-            - Always visible while paused
-            - Revealed on hover or click while playing, then auto-hides after CONTROLS_AUTO_HIDE_MS */}
-        <div
-          className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-t from-black/70 via-black/15 to-black/20 transition-opacity duration-250 ${
-            shouldShowControls
-              ? isPlaying
-                ? 'opacity-100'
-                : 'bg-black/45 opacity-100'
-              : 'opacity-0'
-          }`}
-        >
-          <div
-            className={`flex items-center gap-3 sm:gap-4 ${
-              shouldShowControls ? 'pointer-events-auto' : 'pointer-events-none'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onPrevClip();
-                revealControls(true);
-              }}
-              aria-label="Previous clip (J)"
-              title="Previous clip (J)"
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/60 text-zinc-200 backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-black/80 hover:text-white active:scale-95 sm:h-10 sm:w-10"
-            >
-              <SkipBack className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                handleViewportClick();
-              }}
-              aria-label={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
-              title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
-              className="flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-white/95 text-zinc-950 shadow-2xl backdrop-blur-md transition-transform hover:scale-105 hover:bg-white active:scale-95 sm:h-16 sm:w-16"
-            >
-              {isPlaying ? (
-                <Pause className="h-6 w-6 fill-current sm:h-7 sm:w-7" />
-              ) : (
-                <Play className="ml-0.5 h-6 w-6 fill-current sm:h-7 sm:w-7" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onNextClip();
-                revealControls(true);
-              }}
-              aria-label="Next clip (L)"
-              title="Next clip (L)"
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/60 text-zinc-200 backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-black/80 hover:text-white active:scale-95 sm:h-10 sm:w-10"
-            >
-              <SkipForward className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Dedicated Sound Modal Trigger (bottom-right, stops propagation so it doesn't toggle play/pause) */}
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpenModal(activeClip);
-          }}
-          aria-label={`Open ${activeClip.title} with sound`}
-          className={`absolute bottom-3.5 right-3.5 z-30 inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-black/75 px-3 py-1.5 font-mono text-[11px] font-medium text-zinc-100 backdrop-blur-md transition-all hover:scale-[1.02] hover:border-white/40 hover:bg-black/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:bottom-4 sm:right-4 ${
-            shouldShowControls
-              ? 'opacity-100'
-              : 'pointer-events-none opacity-0'
-          }`}
-        >
-          <Maximize2 className="h-3.5 w-3.5 text-[#E5484D]" />
-          <span>Watch with Sound</span>
-        </button>
-
         {/* Bottom thin clip progress bar */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 h-0.5 bg-white/10">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-0.5 bg-white/10">
           <div
             className="h-full bg-[#E5484D] transition-[width] duration-75"
             style={{ width: `${clipProgress}%` }}
@@ -443,7 +320,7 @@ export function ProgramMonitor({
         </div>
       </div>
 
-      {/* Metadata & SMPTE Timecode Bar */}
+      {/* Metadata, SMPTE Timecode & NLE Transport Deck */}
       <div className="flex flex-col gap-3 border-t border-white/10 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
@@ -463,12 +340,48 @@ export function ProgramMonitor({
           </p>
         </div>
 
-        {/* SMPTE 24fps Timecode */}
-        <div className="flex shrink-0 items-center justify-end">
+        {/* SMPTE 24fps Timecode + External NLE Transport Controls */}
+        <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
           <div className="rounded-md border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100">
             <span>{formatSMPTE(currentTime)}</span>
             <span className="mx-1.5 text-zinc-600">/</span>
             <span className="text-zinc-500">{formatSMPTE(totalDuration)}</span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onPrevClip}
+              aria-label="Previous clip (J)"
+              title="Previous clip (J)"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-[#18181B] text-zinc-300 transition-colors hover:border-white/25 hover:text-white active:scale-95"
+            >
+              <SkipBack className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-label={
+                isPlaying ? 'Pause timeline (Space)' : 'Play timeline (Space)'
+              }
+              title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-white/15 bg-zinc-100 text-zinc-950 transition-colors hover:bg-white active:scale-95"
+            >
+              {isPlaying ? (
+                <Pause className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onNextClip}
+              aria-label="Next clip (L)"
+              title="Next clip (L)"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-[#18181B] text-zinc-300 transition-colors hover:border-white/25 hover:text-white active:scale-95"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       </div>
