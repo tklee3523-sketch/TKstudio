@@ -1,0 +1,394 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { TRACKS } from '../data/portfolio';
+import type { PortfolioCategory, TimelineClip } from '../types/portfolio';
+import { formatShortTime } from '../utils/youtube';
+import { ThumbnailImage } from './ThumbnailImage';
+
+interface TimelineProps {
+  clips: TimelineClip[];
+  totalDuration: number;
+  currentTime: number;
+  activeClipId: string | null;
+  activeCategory: PortfolioCategory;
+  onSeek: (timeSec: number) => void;
+  onOpenModal: (clip: TimelineClip) => void;
+}
+
+interface HoverState {
+  timeSec: number;
+  percent: number;
+  clip: TimelineClip | null;
+  clientX: number;
+  clientY: number;
+}
+
+export function Timeline({
+  clips,
+  totalDuration,
+  currentTime,
+  activeClipId,
+  activeCategory,
+  onSeek,
+  onOpenModal,
+}: TimelineProps) {
+  const lanesRef = useRef<HTMLDivElement | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [hoverState, setHoverState] = useState<HoverState | null>(null);
+
+  const visibleTracks =
+    activeCategory === 'all'
+      ? TRACKS
+      : TRACKS.filter((t) => t.id === activeCategory);
+
+  const getTimeFromClientX = useCallback(
+    (clientX: number): { timeSec: number; percent: number } => {
+      const el = lanesRef.current;
+      if (!el) return { timeSec: 0, percent: 0 };
+      const rect = el.getBoundingClientRect();
+      const ratio = Math.min(
+        1,
+        Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)),
+      );
+      return {
+        timeSec: ratio * totalDuration,
+        percent: ratio * 100,
+      };
+    },
+    [totalDuration],
+  );
+
+  // Drag scrubbing on the timeline ruler/tracks
+  useEffect(() => {
+    if (!isScrubbing) return;
+
+    const handleMove = (event: PointerEvent) => {
+      const { timeSec, percent } = getTimeFromClientX(event.clientX);
+      onSeek(timeSec);
+      setHoverState((prev) =>
+        prev
+          ? {
+              ...prev,
+              timeSec,
+              percent,
+              clientX: event.clientX,
+              clientY: event.clientY,
+            }
+          : null,
+      );
+    };
+
+    const handleUp = () => {
+      setIsScrubbing(false);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+  }, [isScrubbing, getTimeFromClientX, onSeek]);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const { timeSec } = getTimeFromClientX(event.clientX);
+    onSeek(timeSec);
+    setIsScrubbing(true);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const { timeSec, percent } = getTimeFromClientX(event.clientX);
+    setHoverState((prev) => ({
+      timeSec,
+      percent,
+      clip: prev?.clip ?? null,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    }));
+  };
+
+  const handlePointerLeave = () => {
+    if (!isScrubbing) {
+      setHoverState(null);
+    }
+  };
+
+  const playheadPercent = Math.min(
+    100,
+    Math.max(0, (currentTime / Math.max(0.001, totalDuration)) * 100),
+  );
+
+  // Ruler ticks every 6 seconds (or balanced intervals)
+  const tickCount = Math.max(4, Math.min(8, Math.round(totalDuration / 6)));
+  const ticks = Array.from({ length: tickCount + 1 }, (_, i) => {
+    const sec = (totalDuration / tickCount) * i;
+    return { sec, percent: (i / tickCount) * 100 };
+  });
+
+  // Compute viewport-clamped popover coordinates when hovering a clip
+  const renderPopover = () => {
+    if (!hoverState?.clip || isScrubbing) return null;
+    const clip = hoverState.clip;
+    const isVertical = clip.aspect === '9:16';
+    const cardWidth = isVertical ? 128 : 220;
+    const cardHeight = isVertical ? 268 : 182;
+    const margin = 14;
+
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const left = Math.min(
+      Math.max(margin, hoverState.clientX - cardWidth / 2),
+      vw - cardWidth - margin,
+    );
+    const preferTop = hoverState.clientY - cardHeight - 18;
+    const top = preferTop > 12 ? preferTop : hoverState.clientY + 18;
+
+    return (
+      <div
+        className="pointer-events-none fixed z-50 hidden overflow-hidden rounded-lg border border-white/20 bg-[#111113]/95 shadow-2xl backdrop-blur-md md:block"
+        style={{
+          left: `${left}px`,
+          top: `${top}px`,
+          width: `${cardWidth}px`,
+        }}
+      >
+        <div
+          className={`relative w-full overflow-hidden bg-black ${
+            isVertical ? 'aspect-[9/16]' : 'aspect-video'
+          }`}
+        >
+          <ThumbnailImage
+            youtubeId={clip.youtubeId}
+            localThumbnail={clip.localThumbnail}
+            alt={clip.title}
+            loading="eager"
+          />
+          <span className="absolute left-1.5 top-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9px] font-medium text-zinc-200">
+            {clip.trackCode} · {clip.aspect}
+          </span>
+          <span className="absolute bottom-1.5 right-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9px] tabular-nums text-zinc-200">
+            {formatShortTime(hoverState.timeSec)}
+          </span>
+        </div>
+        <div className="space-y-0.5 px-2.5 py-2">
+          <p className="truncate font-display text-xs font-semibold text-white">
+            {clip.title}
+          </p>
+          <p className="truncate font-mono text-[10px] text-zinc-400">
+            {clip.role}
+          </p>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <section
+      aria-label="Multi-track NLE Timeline"
+      className="select-none overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
+    >
+      {/* Timeline Header Bar */}
+      <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2 sm:px-4">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-300">
+            SEQUENCE TIMELINE
+          </span>
+          <span className="hidden font-mono text-[10px] text-zinc-500 sm:inline">
+            Click to jump · Double-click clip for sound
+          </span>
+        </div>
+        <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+          24 FPS · {clips.length} CLIPS
+        </span>
+      </div>
+
+      {/* Main Grid: Left Track Labels + Right Interactive Lanes */}
+      <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[128px_minmax(0,1fr)]">
+        {/* Left Track Header Column */}
+        <div className="border-r border-white/10 bg-[#0D0D10]">
+          <div className="flex h-7 items-center border-b border-white/10 px-2.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500 sm:px-3">
+            TRACKS
+          </div>
+          {visibleTracks.map((track) => (
+            <div
+              key={track.id}
+              className="flex h-12 items-center gap-2 border-b border-white/6 px-2.5 last:border-b-0 sm:px-3"
+            >
+              <span className="rounded border border-white/10 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                {track.code}
+              </span>
+              <span className="truncate text-[11px] font-medium text-zinc-400">
+                {track.label}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Right Interactive Timeline Lanes (Ruler + Tracks + Playhead + Skimmer) */}
+        <div
+          ref={lanesRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          className="relative cursor-pointer overflow-hidden bg-[#0A0A0D]"
+        >
+          {/* Timecode Ruler */}
+          <div className="relative h-7 border-b border-white/10 bg-[#0E0E11]">
+            {ticks.map((tick, idx) => (
+              <div
+                key={idx}
+                className="pointer-events-none absolute top-0 flex h-full flex-col justify-end"
+                style={{
+                  left: `${tick.percent}%`,
+                  transform:
+                    idx === ticks.length - 1
+                      ? 'translateX(-100%)'
+                      : idx === 0
+                        ? 'none'
+                        : 'translateX(-50%)',
+                }}
+              >
+                <span className="px-1 font-mono text-[9px] tabular-nums text-zinc-500">
+                  {formatShortTime(tick.sec)}
+                </span>
+                <span className="mx-auto h-1.5 w-px bg-white/15" />
+              </div>
+            ))}
+          </div>
+
+          {/* Track Lanes */}
+          <div className="relative">
+            {/* Subtle vertical grid guides */}
+            <div className="pointer-events-none absolute inset-0">
+              {ticks.slice(1, -1).map((tick, idx) => (
+                <span
+                  key={idx}
+                  className="absolute inset-y-0 w-px bg-white/[0.04]"
+                  style={{ left: `${tick.percent}%` }}
+                />
+              ))}
+            </div>
+
+            {visibleTracks.map((track) => {
+              const trackClips = clips.filter((c) => c.category === track.id);
+              return (
+                <div
+                  key={track.id}
+                  className="relative h-12 border-b border-white/6 last:border-b-0"
+                >
+                  {trackClips.map((clip) => {
+                    const leftPct = (clip.startSec / totalDuration) * 100;
+                    const widthPct =
+                      ((clip.endSec - clip.startSec) / totalDuration) * 100;
+                    const isActive = clip.id === activeClipId;
+                    const localProgress = isActive
+                      ? Math.min(
+                          100,
+                          Math.max(
+                            0,
+                            ((currentTime - clip.startSec) /
+                              Math.max(0.001, clip.endSec - clip.startSec)) *
+                              100,
+                          ),
+                        )
+                      : 0;
+
+                    return (
+                      <div
+                        key={clip.id}
+                        onPointerEnter={(event) => {
+                          const { timeSec, percent } = getTimeFromClientX(
+                            event.clientX,
+                          );
+                          setHoverState({
+                            timeSec,
+                            percent,
+                            clip,
+                            clientX: event.clientX,
+                            clientY: event.clientY,
+                          });
+                        }}
+                        onPointerLeave={() => {
+                          setHoverState((prev) =>
+                            prev ? { ...prev, clip: null } : null,
+                          );
+                        }}
+                        onDoubleClick={(event) => {
+                          event.stopPropagation();
+                          onOpenModal(clip);
+                        }}
+                        className={`group/clip absolute bottom-1.5 top-1.5 overflow-hidden rounded-md border transition-colors ${
+                          isActive
+                            ? 'border-white/35 bg-[#1F1F24]'
+                            : 'border-white/12 bg-[#16161A] hover:border-white/25 hover:bg-[#1C1C21]'
+                        }`}
+                        style={{
+                          left: `calc(${leftPct}% + 2px)`,
+                          width: `calc(${widthPct}% - 4px)`,
+                        }}
+                      >
+                        {/* Active clip left accent bar */}
+                        {isActive && (
+                          <span className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-[#E5484D]" />
+                        )}
+
+                        {/* Subtle played-portion fill */}
+                        {isActive && (
+                          <span
+                            className="pointer-events-none absolute inset-y-0 left-0 bg-[#E5484D]/12"
+                            style={{ width: `${localProgress}%` }}
+                          />
+                        )}
+
+                        <div className="relative z-10 flex h-full items-center justify-between gap-1.5 px-2">
+                          <span
+                            className={`truncate text-[11px] font-medium ${
+                              isActive
+                                ? 'text-white'
+                                : 'text-zinc-300 group-hover/clip:text-white'
+                            }`}
+                          >
+                            {clip.title}
+                          </span>
+                          <span className="hidden shrink-0 font-mono text-[9px] text-zinc-500 sm:inline">
+                            {clip.aspect}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Independent Hover Skimmer Bar (does NOT pause playback) */}
+          {hoverState && (
+            <div
+              className="pointer-events-none absolute inset-y-0 z-20"
+              style={{ left: `${hoverState.percent}%` }}
+            >
+              <div className="absolute inset-y-0 -translate-x-1/2 border-l border-white/45" />
+              <div className="absolute top-0.5 -translate-x-1/2 rounded bg-zinc-100/90 px-1.5 py-0.5 font-mono text-[9px] font-semibold tabular-nums text-zinc-950 shadow">
+                {formatShortTime(hoverState.timeSec)}
+              </div>
+            </div>
+          )}
+
+          {/* Active Auto-Playing Playhead (#E5484D) */}
+          <div
+            className="pointer-events-none absolute inset-y-0 z-30"
+            style={{ left: `${playheadPercent}%` }}
+          >
+            {/* Playhead cap */}
+            <div className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 rounded-b-sm bg-[#E5484D] shadow" />
+            {/* Playhead vertical line */}
+            <div className="absolute inset-y-0 w-[1.5px] -translate-x-1/2 bg-[#E5484D]" />
+          </div>
+        </div>
+      </div>
+
+      {/* Cursor-following Thumbnail Popover */}
+      {renderPopover()}
+    </section>
+  );
+}
