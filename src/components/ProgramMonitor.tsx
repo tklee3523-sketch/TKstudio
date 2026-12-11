@@ -27,6 +27,8 @@ interface ProgramMonitorProps {
   onOpenModal: (clip: TimelineClip) => void;
 }
 
+const CONTROLS_AUTO_HIDE_MS = 2200;
+
 export function ProgramMonitor({
   activeClip,
   currentTime,
@@ -40,6 +42,9 @@ export function ProgramMonitor({
   onOpenModal,
 }: ProgramMonitorProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const [controlsVisible, setControlsVisible] = useState(false);
 
   // Debounce YouTube iframe mounting slightly so rapid timeline clicks/scrubbing stay smooth.
   const [debouncedClipId, setDebouncedClipId] = useState<string | null>(
@@ -56,6 +61,47 @@ export function ProgramMonitor({
     }, 150);
     return () => window.clearTimeout(timer);
   }, [activeClip?.id]);
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHide = useCallback(() => {
+    clearHideTimer();
+    hideTimerRef.current = window.setTimeout(() => {
+      setControlsVisible(false);
+      hideTimerRef.current = null;
+    }, CONTROLS_AUTO_HIDE_MS);
+  }, [clearHideTimer]);
+
+  const revealControls = useCallback(
+    (autoHide: boolean) => {
+      setControlsVisible(true);
+      if (autoHide) {
+        scheduleHide();
+      } else {
+        clearHideTimer();
+      }
+    },
+    [scheduleHide, clearHideTimer],
+  );
+
+  // Keep controls visible while paused; auto-hide after timeout once playing resumes.
+  useEffect(() => {
+    if (!isPlaying) {
+      clearHideTimer();
+      setControlsVisible(true);
+    } else if (controlsVisible) {
+      scheduleHide();
+    }
+  }, [isPlaying, controlsVisible, clearHideTimer, scheduleHide]);
+
+  useEffect(() => {
+    return () => clearHideTimer();
+  }, [clearHideTimer]);
 
   const syncYoutubePlayback = useCallback((playing: boolean) => {
     const win = iframeRef.current?.contentWindow;
@@ -102,6 +148,7 @@ export function ProgramMonitor({
   const isVertical = activeClip.aspect === '9:16';
   const showIframe =
     playerMode === 'embed' && debouncedClipId === activeClip.id;
+  const shouldShowControls = !isPlaying || controlsVisible;
   const clipProgress = Math.min(
     100,
     Math.max(
@@ -111,6 +158,12 @@ export function ProgramMonitor({
         100,
     ),
   );
+
+  const handleViewportClick = () => {
+    const nextPlaying = !isPlaying;
+    onTogglePlay();
+    revealControls(nextPlaying);
+  };
 
   return (
     <section
@@ -175,19 +228,27 @@ export function ProgramMonitor({
         </div>
       </div>
 
-      {/* Main Viewport: click anywhere on the screen to toggle Play / Pause */}
+      {/* Main Viewport: click anywhere to toggle Play/Pause; hover/click reveals controls and auto-hides while playing */}
       <div
         role="button"
         tabIndex={0}
-        onClick={onTogglePlay}
+        onClick={handleViewportClick}
+        onMouseEnter={() => revealControls(isPlaying)}
+        onMouseMove={() => revealControls(isPlaying)}
+        onMouseLeave={() => {
+          if (isPlaying) {
+            clearHideTimer();
+            setControlsVisible(false);
+          }
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            onTogglePlay();
+            handleViewportClick();
           }
         }}
         aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
-        className="group relative aspect-video w-full cursor-pointer select-none overflow-hidden bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
+        className="relative aspect-video w-full cursor-pointer select-none overflow-hidden bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
       >
         {/* Background Thumbnail / Studio Sim Layer */}
         {isVertical ? (
@@ -224,7 +285,9 @@ export function ProgramMonitor({
                   onLoad={() => {
                     if (!isPlaying) syncYoutubePlayback(false);
                   }}
-                  className="pointer-events-none absolute inset-0 h-full w-full scale-[1.03] border-0"
+                  className={`pointer-events-none absolute inset-0 h-full w-full scale-[1.03] border-0 transition-opacity duration-200 ${
+                    isPlaying ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
               )}
             </div>
@@ -251,7 +314,9 @@ export function ProgramMonitor({
                 onLoad={() => {
                   if (!isPlaying) syncYoutubePlayback(false);
                 }}
-                className="pointer-events-none absolute inset-0 h-full w-full scale-[1.02] border-0"
+                className={`pointer-events-none absolute inset-0 h-full w-full scale-[1.02] border-0 transition-opacity duration-200 ${
+                  isPlaying ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             )}
           </div>
@@ -265,20 +330,29 @@ export function ProgramMonitor({
           <span className="absolute bottom-0 right-0 h-3 w-3 border-b border-r border-white/25" />
         </div>
 
-        {/* Center Video Player Controls Overlay (always visible when paused, hover-revealed when playing) */}
+        {/* Center Video Player Controls Overlay:
+            - Always visible while paused
+            - Revealed on hover or click while playing, then auto-hides after CONTROLS_AUTO_HIDE_MS */}
         <div
-          className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-t from-black/70 via-black/15 to-black/20 transition-opacity duration-200 ${
-            isPlaying
-              ? 'opacity-0 group-hover:opacity-100'
-              : 'bg-black/40 opacity-100'
+          className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-t from-black/70 via-black/15 to-black/20 transition-opacity duration-250 ${
+            shouldShowControls
+              ? isPlaying
+                ? 'opacity-100'
+                : 'bg-black/45 opacity-100'
+              : 'opacity-0'
           }`}
         >
-          <div className="pointer-events-auto flex items-center gap-3 sm:gap-4">
+          <div
+            className={`flex items-center gap-3 sm:gap-4 ${
+              shouldShowControls ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+          >
             <button
               type="button"
               onClick={(event) => {
                 event.stopPropagation();
                 onPrevClip();
+                revealControls(isPlaying);
               }}
               aria-label="Previous clip (J)"
               title="Previous clip (J)"
@@ -291,7 +365,7 @@ export function ProgramMonitor({
               type="button"
               onClick={(event) => {
                 event.stopPropagation();
-                onTogglePlay();
+                handleViewportClick();
               }}
               aria-label={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
               title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
@@ -309,6 +383,7 @@ export function ProgramMonitor({
               onClick={(event) => {
                 event.stopPropagation();
                 onNextClip();
+                revealControls(isPlaying);
               }}
               aria-label="Next clip (L)"
               title="Next clip (L)"
@@ -327,7 +402,11 @@ export function ProgramMonitor({
             onOpenModal(activeClip);
           }}
           aria-label={`Open ${activeClip.title} with sound`}
-          className="absolute bottom-3.5 right-3.5 z-30 inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-black/75 px-3 py-1.5 font-mono text-[11px] font-medium text-zinc-100 backdrop-blur-md transition-all hover:scale-[1.02] hover:border-white/40 hover:bg-black/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:bottom-4 sm:right-4"
+          className={`absolute bottom-3.5 right-3.5 z-30 inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-black/75 px-3 py-1.5 font-mono text-[11px] font-medium text-zinc-100 backdrop-blur-md transition-all hover:scale-[1.02] hover:border-white/40 hover:bg-black/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:bottom-4 sm:right-4 ${
+            shouldShowControls
+              ? 'opacity-100'
+              : 'pointer-events-none opacity-0'
+          }`}
         >
           <Maximize2 className="h-3.5 w-3.5 text-[#E5484D]" />
           <span>Watch with Sound</span>

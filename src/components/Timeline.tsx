@@ -57,6 +57,18 @@ export function Timeline({
     [totalDuration],
   );
 
+  const getClipAtTime = useCallback(
+    (timeSec: number): TimelineClip | null => {
+      if (clips.length === 0) return null;
+      return (
+        clips.find((c) => timeSec >= c.startSec && timeSec < c.endSec) ??
+        clips[clips.length - 1] ??
+        null
+      );
+    },
+    [clips],
+  );
+
   // Drag scrubbing on the timeline ruler/tracks
   useEffect(() => {
     if (!isScrubbing) return;
@@ -64,17 +76,14 @@ export function Timeline({
     const handleMove = (event: PointerEvent) => {
       const { timeSec, percent } = getTimeFromClientX(event.clientX);
       onSeek(timeSec);
-      setHoverState((prev) =>
-        prev
-          ? {
-              ...prev,
-              timeSec,
-              percent,
-              clientX: event.clientX,
-              clientY: event.clientY,
-            }
-          : null,
-      );
+      const clip = getClipAtTime(timeSec);
+      setHoverState({
+        timeSec,
+        percent,
+        clip,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
     };
 
     const handleUp = () => {
@@ -87,7 +96,7 @@ export function Timeline({
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
     };
-  }, [isScrubbing, getTimeFromClientX, onSeek]);
+  }, [isScrubbing, getTimeFromClientX, getClipAtTime, onSeek]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -97,14 +106,16 @@ export function Timeline({
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return;
     const { timeSec, percent } = getTimeFromClientX(event.clientX);
-    setHoverState((prev) => ({
+    const clip = getClipAtTime(timeSec);
+    setHoverState({
       timeSec,
       percent,
-      clip: prev?.clip ?? null,
+      clip,
       clientX: event.clientX,
       clientY: event.clientY,
-    }));
+    });
   };
 
   const handlePointerLeave = () => {
@@ -144,7 +155,7 @@ export function Timeline({
 
     return (
       <div
-        className="pointer-events-none fixed z-50 hidden overflow-hidden rounded-lg border border-white/20 bg-[#111113]/95 shadow-2xl backdrop-blur-md md:block"
+        className="pointer-events-none fixed z-50 overflow-hidden rounded-lg border border-white/20 bg-[#111113]/95 shadow-2xl backdrop-blur-md"
         style={{
           left: `${left}px`,
           top: `${top}px`,
@@ -295,23 +306,6 @@ export function Timeline({
                     return (
                       <div
                         key={clip.id}
-                        onPointerEnter={(event) => {
-                          const { timeSec, percent } = getTimeFromClientX(
-                            event.clientX,
-                          );
-                          setHoverState({
-                            timeSec,
-                            percent,
-                            clip,
-                            clientX: event.clientX,
-                            clientY: event.clientY,
-                          });
-                        }}
-                        onPointerLeave={() => {
-                          setHoverState((prev) =>
-                            prev ? { ...prev, clip: null } : null,
-                          );
-                        }}
                         onDoubleClick={(event) => {
                           event.stopPropagation();
                           onOpenModal(clip);
