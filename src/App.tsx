@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Code2,
+  ExternalLink,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { AdminModal, type AdminModalState } from './components/AdminModal';
 import { Header } from './components/Header';
 import { ProgramMonitor } from './components/ProgramMonitor';
 import { SelectedWorksPanel } from './components/SelectedWorksPanel';
 import { Timeline } from './components/Timeline';
 import { VideoModal } from './components/VideoModal';
 import { buildTimelineClips } from './data/portfolio';
+import { usePortfolioStore } from './hooks/usePortfolioStore';
 import type {
   PlayerMode,
   PortfolioCategory,
@@ -13,19 +22,36 @@ import type {
 } from './types/portfolio';
 
 export function App() {
+  const {
+    items,
+    isCustomized,
+    addItem,
+    updateItem,
+    deleteItem,
+    resetItems,
+    exportJson,
+  } = usePortfolioStore();
+
   const [activeCategory, setActiveCategory] =
     useState<PortfolioCategory>('all');
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [playerMode, setPlayerMode] = useState<PlayerMode>('embed');
   const [modalClip, setModalClip] = useState<TimelineClip | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminModal, setAdminModal] = useState<AdminModalState>(null);
 
   const wasPlayingBeforeModalRef = useRef(true);
 
   const { clips, totalDuration } = useMemo(
-    () => buildTimelineClips(activeCategory),
-    [activeCategory],
+    () => buildTimelineClips(activeCategory, items),
+    [activeCategory, items],
   );
+
+  // Clamp currentTime if clips were edited or deleted
+  useEffect(() => {
+    setCurrentTime((prev) => (prev >= totalDuration ? 0 : prev));
+  }, [totalDuration]);
 
   // Derive active clip from current playhead position
   const activeClip = useMemo<TimelineClip | null>(() => {
@@ -38,7 +64,7 @@ export function App() {
 
   // Continuous timeline playhead clock (never paused by hover)
   useEffect(() => {
-    if (!isPlaying || modalClip) return;
+    if (!isPlaying || modalClip || adminModal || clips.length === 0) return;
 
     let frameId = 0;
     let lastTs = performance.now();
@@ -55,7 +81,7 @@ export function App() {
 
     frameId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frameId);
-  }, [isPlaying, modalClip, totalDuration]);
+  }, [isPlaying, modalClip, adminModal, clips.length, totalDuration]);
 
   const handleSelectCategory = useCallback((category: PortfolioCategory) => {
     setActiveCategory(category);
@@ -104,15 +130,29 @@ export function App() {
     setIsPlaying(wasPlayingBeforeModalRef.current);
   }, []);
 
-  // NLE Keyboard Shortcuts: Space / K (Play/Pause), J (Prev), L (Next)
+  const handleDeleteProject = useCallback(
+    (id: string) => {
+      deleteItem(id);
+    },
+    [deleteItem],
+  );
+
+  // NLE Keyboard Shortcuts: Space / K (Play/Pause), J (Prev), L (Next), Ctrl/Cmd+Shift+A (Admin)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (modalClip) return;
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        setIsAdmin((prev) => !prev);
+        return;
+      }
+
+      if (modalClip || adminModal) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
         return;
@@ -132,7 +172,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalClip, handleShuttle]);
+  }, [modalClip, adminModal, handleShuttle]);
 
   return (
     <div id="top" className="min-h-screen bg-[#09090B] text-zinc-100">
@@ -158,6 +198,69 @@ export function App() {
             Shortcuts: J / K / L · Space
           </span>
         </div>
+
+        {/* Local Admin Mode Bar (visible only when toggled on) */}
+        <AnimatePresence>
+          {isAdmin && (
+            <motion.div
+              initial={{ opacity: 0, height: 0, marginBottom: 0 }}
+              animate={{ opacity: 1, height: 'auto', marginBottom: 12 }}
+              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
+              transition={{ duration: 0.2 }}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5484D]/35 bg-[#141012] px-3.5 py-2 font-mono text-[11px]">
+                <div className="flex items-center gap-2 text-zinc-200">
+                  <span className="h-2 w-2 rounded-full bg-[#E5484D]" />
+                  <span>LOCAL ADMIN MODE</span>
+                  {isCustomized && (
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                      localStorage active
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAdminModal({ type: 'add' })}
+                    className="inline-flex items-center gap-1 rounded bg-zinc-100 px-2.5 py-1 font-semibold text-zinc-950 transition-colors hover:bg-white"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add Project
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAdminModal({ type: 'export', json: exportJson() })
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/5 px-2.5 py-1 text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
+                  >
+                    <Code2 className="h-3 w-3" />
+                    Export JSON
+                  </button>
+                  {isCustomized && (
+                    <button
+                      type="button"
+                      onClick={resetItems}
+                      className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/5 px-2.5 py-1 text-zinc-300 transition-colors hover:border-white/30 hover:text-white"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Reset Default
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsAdmin(false)}
+                    className="rounded border border-white/10 px-2.5 py-1 text-zinc-400 transition-colors hover:text-white"
+                  >
+                    Exit
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Responsive Studio Workspace:
             Left = Program Monitor + 4-Track Timeline
@@ -191,13 +294,17 @@ export function App() {
           <SelectedWorksPanel
             clips={clips}
             activeClipId={activeClip?.id ?? null}
+            isAdmin={isAdmin}
             onSelectClip={handleSelectClip}
             onOpenModal={handleOpenModal}
+            onAddProject={() => setAdminModal({ type: 'add' })}
+            onEditProject={(clip) => setAdminModal({ type: 'edit', item: clip })}
+            onDeleteProject={handleDeleteProject}
           />
         </div>
       </main>
 
-      {/* Minimal Footer — Channels & Copyright only (No Contact section) */}
+      {/* Minimal Footer — Channels, Copyright, and subtle Local Admin toggle */}
       <footer className="border-t border-white/8 bg-[#09090B]">
         <div className="mx-auto flex max-w-[1600px] flex-col items-center justify-between gap-3 px-3 py-6 text-xs text-zinc-500 sm:flex-row sm:px-5">
           <p className="font-mono text-[11px]">
@@ -224,11 +331,31 @@ export function App() {
               <span>Instagram</span>
               <ExternalLink className="h-3 w-3" />
             </a>
+            <button
+              type="button"
+              onClick={() => setIsAdmin((prev) => !prev)}
+              aria-pressed={isAdmin}
+              title="Local Admin Mode (Ctrl/Cmd + Shift + A)"
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+                isAdmin
+                  ? 'bg-[#E5484D]/15 text-[#E5484D]'
+                  : 'text-zinc-600 hover:text-zinc-300'
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>Admin</span>
+            </button>
           </div>
         </div>
       </footer>
 
       <VideoModal clip={modalClip} onClose={handleCloseModal} />
+      <AdminModal
+        state={adminModal}
+        onClose={() => setAdminModal(null)}
+        onSaveAdd={addItem}
+        onSaveEdit={updateItem}
+      />
     </div>
   );
 }

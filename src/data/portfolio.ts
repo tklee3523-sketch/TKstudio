@@ -124,20 +124,23 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
 /** Builds sequential multi-track timeline clips for the selected category filter. */
 export function buildTimelineClips(
   category: PortfolioCategory,
+  items: PortfolioItem[] = PORTFOLIO_ITEMS,
 ): { clips: TimelineClip[]; totalDuration: number } {
   const source =
     category === 'all'
-      ? PORTFOLIO_ITEMS
-      : PORTFOLIO_ITEMS.filter((item) => item.category === category);
+      ? items
+      : items.filter((item) => item.category === category);
 
   let cursor = 0;
   const clips: TimelineClip[] = source.map((item) => {
     const track = TRACK_MAP[item.category];
+    const duration = Math.max(2, Number(item.previewDuration) || 8);
     const startSec = cursor;
-    const endSec = cursor + item.previewDuration;
+    const endSec = cursor + duration;
     cursor = endSec;
     return {
       ...item,
+      previewDuration: duration,
       trackCode: track.code,
       trackLabel: track.label,
       startSec,

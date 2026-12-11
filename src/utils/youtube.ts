@@ -1,5 +1,35 @@
 import type { VideoAspect } from '../types/portfolio';
 
+/** Extracts an 11-character YouTube video ID from a URL or raw ID string. */
+export function extractYoutubeId(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const patterns = [
+    /(?:youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/,
+    /(?:youtu\.be\/)([a-zA-Z0-9_-]{11})/,
+    /(?:youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
+    /(?:youtube\.com\/watch\?.*?[&?]v=|[?&]v=)([a-zA-Z0-9_-]{11})/,
+  ];
+
+  for (const pattern of patterns) {
+    const match = trimmed.match(pattern);
+    if (match?.[1]) {
+      return match[1];
+    }
+  }
+
+  return trimmed;
+}
+
+export function isYoutubeShortsUrl(input: string): boolean {
+  return /youtube\.com\/shorts\//i.test(input);
+}
+
 export function getYoutubePreviewEmbedUrl(youtubeId: string): string {
   const params = new URLSearchParams({
     autoplay: '1',
@@ -50,15 +80,16 @@ export function getThumbnailCandidates(
 ): string[] {
   const candidates: string[] = [];
 
-  if (localThumbnail) {
-    candidates.push(localThumbnail);
+  if (localThumbnail?.trim()) {
+    candidates.push(localThumbnail.trim());
   }
 
-  if (youtubeId) {
+  if (youtubeId?.trim()) {
+    const id = extractYoutubeId(youtubeId);
     candidates.push(
-      `https://i.ytimg.com/vi/${youtubeId}/maxresdefault.jpg`,
-      `https://i.ytimg.com/vi/${youtubeId}/sddefault.jpg`,
-      `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`,
+      `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`,
+      `https://i.ytimg.com/vi/${id}/sddefault.jpg`,
+      `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
     );
   }
 
