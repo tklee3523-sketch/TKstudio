@@ -40,7 +40,17 @@ export function getYoutubePreviewEmbedUrl(youtubeId: string): string {
     playsinline: '1',
     loop: '1',
     playlist: youtubeId,
+    cc_load_policy: '0',
+    iv_load_policy: '3',
+    enablejsapi: '1',
   });
+
+  if (
+    typeof window !== 'undefined' &&
+    /^https?:\/\//.test(window.location.origin)
+  ) {
+    params.set('origin', window.location.origin);
+  }
 
   return `https://www.youtube.com/embed/${encodeURIComponent(youtubeId)}?${params.toString()}`;
 }
@@ -54,6 +64,8 @@ export function getYoutubeModalEmbedUrl(
     rel: '0',
     modestbranding: '1',
     playsinline: '1',
+    cc_load_policy: '0',
+    iv_load_policy: '3',
   });
 
   if (aspect === '9:16') {

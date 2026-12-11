@@ -211,7 +211,7 @@ export function Timeline({
           {visibleTracks.map((track) => (
             <div
               key={track.id}
-              className="flex h-12 items-center gap-2 border-b border-white/6 px-2.5 last:border-b-0 sm:px-3"
+              className="flex h-14 items-center gap-2 border-b border-white/6 px-2.5 last:border-b-0 sm:px-3"
             >
               <span className="rounded border border-white/10 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
                 {track.code}
@@ -273,7 +273,7 @@ export function Timeline({
               return (
                 <div
                   key={track.id}
-                  className="relative h-12 border-b border-white/6 last:border-b-0"
+                  className="relative h-14 border-b border-white/6 last:border-b-0"
                 >
                   {trackClips.map((clip) => {
                     const leftPct = (clip.startSec / totalDuration) * 100;
@@ -318,7 +318,7 @@ export function Timeline({
                         }}
                         className={`group/clip absolute bottom-1.5 top-1.5 overflow-hidden rounded-md border transition-colors ${
                           isActive
-                            ? 'border-white/35 bg-[#1F1F24]'
+                            ? 'border-white/40 bg-[#1F1F24]'
                             : 'border-white/12 bg-[#16161A] hover:border-white/25 hover:bg-[#1C1C21]'
                         }`}
                         style={{
@@ -326,30 +326,55 @@ export function Timeline({
                           width: `calc(${widthPct}% - 4px)`,
                         }}
                       >
+                        {/* Inline clip thumbnail backdrop visible directly on the timeline */}
+                        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                          <ThumbnailImage
+                            youtubeId={clip.youtubeId}
+                            localThumbnail={clip.localThumbnail}
+                            alt=""
+                            className={`h-full w-full object-cover transition-opacity duration-200 ${
+                              isActive
+                                ? 'opacity-50'
+                                : 'opacity-30 group-hover/clip:opacity-45'
+                            }`}
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-r from-[#0B0B0E]/85 via-[#0B0B0E]/55 to-[#0B0B0E]/80" />
+                        </div>
+
                         {/* Active clip left accent bar */}
                         {isActive && (
-                          <span className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-[#E5484D]" />
+                          <span className="pointer-events-none absolute inset-y-0 left-0 z-20 w-0.5 bg-[#E5484D]" />
                         )}
 
                         {/* Subtle played-portion fill */}
                         {isActive && (
                           <span
-                            className="pointer-events-none absolute inset-y-0 left-0 bg-[#E5484D]/12"
+                            className="pointer-events-none absolute inset-y-0 left-0 z-10 bg-[#E5484D]/18"
                             style={{ width: `${localProgress}%` }}
                           />
                         )}
 
-                        <div className="relative z-10 flex h-full items-center justify-between gap-1.5 px-2">
+                        <div className="relative z-10 flex h-full items-center gap-2 pr-2">
+                          {/* Crisp leading thumbnail frame inside the timeline clip */}
+                          <div className="relative h-full w-14 shrink-0 overflow-hidden border-r border-white/15 bg-black sm:w-16">
+                            <ThumbnailImage
+                              youtubeId={clip.youtubeId}
+                              localThumbnail={clip.localThumbnail}
+                              alt={clip.title}
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+
                           <span
-                            className={`truncate text-[11px] font-medium ${
+                            className={`min-w-0 flex-1 truncate text-[11px] font-medium drop-shadow-sm ${
                               isActive
                                 ? 'text-white'
-                                : 'text-zinc-300 group-hover/clip:text-white'
+                                : 'text-zinc-200 group-hover/clip:text-white'
                             }`}
                           >
                             {clip.title}
                           </span>
-                          <span className="hidden shrink-0 font-mono text-[9px] text-zinc-500 sm:inline">
+                          <span className="hidden shrink-0 rounded bg-black/55 px-1 py-0.5 font-mono text-[9px] text-zinc-300 sm:inline">
                             {clip.aspect}
                           </span>
                         </div>
