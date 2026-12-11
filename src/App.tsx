@@ -16,7 +16,6 @@ import { VideoModal } from './components/VideoModal';
 import { buildTimelineClips } from './data/portfolio';
 import { usePortfolioStore } from './hooks/usePortfolioStore';
 import type {
-  PlayerMode,
   PortfolioCategory,
   TimelineClip,
 } from './types/portfolio';
@@ -36,7 +35,6 @@ export function App() {
     useState<PortfolioCategory>('all');
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
-  const [playerMode, setPlayerMode] = useState<PlayerMode>('embed');
   const [modalClip, setModalClip] = useState<TimelineClip | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminModal, setAdminModal] = useState<AdminModalState>(null);
@@ -362,8 +360,6 @@ export function App() {
               currentTime={currentTime}
               totalDuration={totalDuration}
               isPlaying={isPlaying}
-              playerMode={playerMode}
-              onChangePlayerMode={setPlayerMode}
               onTogglePlay={() => setIsPlaying((prev) => !prev)}
               onPrevClip={() => handleShuttle(-1)}
               onNextClip={() => handleShuttle(1)}

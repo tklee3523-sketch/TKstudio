@@ -8,8 +8,6 @@ export type PortfolioCategory = 'all' | TrackCategory;
 
 export type VideoAspect = '16:9' | '9:16';
 
-export type PlayerMode = 'embed' | 'sim';
-
 export interface PortfolioItem {
   id: string;
   title: string;

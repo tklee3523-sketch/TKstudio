@@ -7,7 +7,7 @@ import {
   SkipForward,
   VolumeX,
 } from 'lucide-react';
-import type { PlayerMode, TimelineClip } from '../types/portfolio';
+import type { TimelineClip } from '../types/portfolio';
 import {
   disableYoutubeCaptions,
   formatSMPTE,
@@ -22,8 +22,6 @@ interface ProgramMonitorProps {
   currentTime: number;
   totalDuration: number;
   isPlaying: boolean;
-  playerMode: PlayerMode;
-  onChangePlayerMode: (mode: PlayerMode) => void;
   onTogglePlay: () => void;
   onPrevClip: () => void;
   onNextClip: () => void;
@@ -37,8 +35,6 @@ export function ProgramMonitor({
   currentTime,
   totalDuration,
   isPlaying,
-  playerMode,
-  onChangePlayerMode,
   onTogglePlay,
   onPrevClip,
   onNextClip,
@@ -128,8 +124,6 @@ export function ProgramMonitor({
 
   // Disable captions again when YouTube finishes loading or begins playback
   useEffect(() => {
-    if (playerMode !== 'embed') return;
-
     const handleMessage = (event: MessageEvent) => {
       if (
         event.origin !== 'https://www.youtube.com' &&
@@ -174,12 +168,11 @@ export function ProgramMonitor({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [playerMode, debouncedClipId]);
+  }, [debouncedClipId]);
 
   useEffect(() => {
-    if (playerMode !== 'embed') return;
     syncYoutubePlayback(isPlaying);
-  }, [isPlaying, playerMode, debouncedClipId, syncYoutubePlayback]);
+  }, [isPlaying, debouncedClipId, syncYoutubePlayback]);
 
   if (!activeClip) {
     return (
@@ -206,8 +199,7 @@ export function ProgramMonitor({
   }
 
   const isVertical = activeClip.aspect === '9:16';
-  const showIframe =
-    playerMode === 'embed' && debouncedClipId === activeClip.id;
+  const showIframe = debouncedClipId === activeClip.id;
   const shouldShowControls = !isPlaying || controlsVisible;
   const clipProgress = Math.min(
     100,
@@ -255,36 +247,6 @@ export function ProgramMonitor({
             <VolumeX className="h-3 w-3 text-[#E5484D]" />
             <span className="hidden sm:inline">MUTED PREVIEW</span>
           </span>
-
-          {/* YT Embed | Studio Sim toggle */}
-          <div
-            role="group"
-            aria-label="Preview playback mode"
-            className="flex items-center rounded-md border border-white/10 bg-[#09090B] p-0.5 font-mono text-[10px]"
-          >
-            <button
-              type="button"
-              onClick={() => onChangePlayerMode('embed')}
-              className={`rounded px-2 py-0.5 transition-colors ${
-                playerMode === 'embed'
-                  ? 'bg-zinc-100 font-semibold text-zinc-950'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              YT Embed
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangePlayerMode('sim')}
-              className={`rounded px-2 py-0.5 transition-colors ${
-                playerMode === 'sim'
-                  ? 'bg-zinc-100 font-semibold text-zinc-950'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Studio Sim
-            </button>
-          </div>
         </div>
       </div>
 
@@ -318,7 +280,7 @@ export function ProgramMonitor({
         aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
         className="relative aspect-video w-full cursor-pointer select-none overflow-hidden bg-black focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
       >
-        {/* Background Thumbnail / Studio Sim Layer */}
+        {/* Background Thumbnail & YouTube Embed Layer */}
         {isVertical ? (
           <div className="relative flex h-full w-full items-center justify-center bg-[#060608]">
             {/* Subtle blurred ambient backdrop */}
@@ -338,9 +300,7 @@ export function ProgramMonitor({
                 localThumbnail={activeClip.localThumbnail}
                 alt={activeClip.title}
                 loading="eager"
-                className={`h-full w-full object-cover ${
-                  playerMode === 'sim' && isPlaying ? 'animate-ken-burns' : ''
-                }`}
+                className="h-full w-full object-cover"
               />
               {showIframe && (
                 <iframe
@@ -365,9 +325,7 @@ export function ProgramMonitor({
               localThumbnail={activeClip.localThumbnail}
               alt={activeClip.title}
               loading="eager"
-              className={`h-full w-full object-cover ${
-                playerMode === 'sim' && isPlaying ? 'animate-ken-burns' : ''
-              }`}
+              className="h-full w-full object-cover"
             />
             {showIframe && (
               <iframe
