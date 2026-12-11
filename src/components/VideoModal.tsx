@@ -357,7 +357,7 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={(event) => event.stopPropagation()}
-            className={`relative w-full overflow-hidden rounded-xl border border-white/15 bg-[#111113] shadow-2xl ${
+            className={`relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-white/15 bg-[#111113] shadow-2xl ${
               isVertical ? 'max-w-[420px]' : 'max-w-4xl'
             }`}
           >
@@ -398,20 +398,28 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
             <div
               ref={playerContainerRef}
               onClick={togglePlay}
-              onMouseEnter={() => revealControls(isPlaying)}
-              onMouseMove={() => revealControls(isPlaying)}
-              onMouseLeave={() => {
-                if (isPlaying && !isSeeking) {
+              onPointerEnter={(event) => {
+                if (event.pointerType === 'mouse') {
+                  revealControls(isPlaying);
+                }
+              }}
+              onPointerMove={(event) => {
+                if (event.pointerType === 'mouse') {
+                  revealControls(isPlaying);
+                }
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType === 'mouse' && isPlaying && !isSeeking) {
                   clearHideTimer();
                   setControlsVisible(false);
                 }
               }}
-              className={`relative w-full cursor-pointer select-none overflow-hidden bg-black ${
+              className={`relative min-h-0 w-full flex-1 cursor-pointer select-none overflow-hidden bg-black ${
                 isFullscreen
                   ? 'h-screen w-screen'
                   : isVertical
-                    ? 'aspect-[9/16] max-h-[76vh]'
-                    : 'aspect-video'
+                    ? 'aspect-[9/16] max-h-[72dvh]'
+                    : 'aspect-video max-h-[72dvh]'
               }`}
             >
               <iframe
@@ -496,10 +504,10 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                     : 'pointer-events-none opacity-0'
                 }`}
               >
-                {/* Seek Bar */}
-                <div className="mb-2.5 flex items-center gap-2.5">
-                  <div className="relative flex h-4 flex-1 items-center">
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-white/20">
+                {/* Seek Bar (larger touch hit-area + touch-none for smooth mobile scrubbing) */}
+                <div className="mb-2 flex items-center gap-2.5">
+                  <div className="relative flex h-7 flex-1 touch-none items-center sm:h-5">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20 sm:h-1">
                       <div
                         className="h-full bg-[#E5484D]"
                         style={{ width: `${progressPct}%` }}
@@ -514,6 +522,8 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                       value={duration > 0 ? Math.min(currentTime, duration) : 0}
                       onPointerDown={() => setIsSeeking(true)}
                       onPointerUp={() => setIsSeeking(false)}
+                      onPointerCancel={() => setIsSeeking(false)}
+                      onBlur={() => setIsSeeking(false)}
                       onChange={(event) => {
                         const nextSec = Number(event.target.value);
                         seekTo(nextSec);
@@ -521,7 +531,7 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                       className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                     />
                     <span
-                      className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[#E5484D] shadow"
+                      className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[#E5484D] shadow sm:h-3 sm:w-3"
                       style={{ left: `${progressPct}%` }}
                     />
                   </div>
@@ -534,23 +544,23 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                       type="button"
                       onClick={togglePlay}
                       aria-label={isPlaying ? 'Pause' : 'Play'}
-                      className="flex h-7 w-7 items-center justify-center rounded-md bg-white/10 text-white transition-colors hover:bg-white/20"
+                      className="flex h-9 w-9 items-center justify-center rounded-md bg-white/10 text-white transition-colors hover:bg-white/20 active:scale-95 sm:h-7 sm:w-7"
                     >
                       {isPlaying ? (
-                        <Pause className="h-3.5 w-3.5 fill-current" />
+                        <Pause className="h-4 w-4 fill-current sm:h-3.5 sm:w-3.5" />
                       ) : (
-                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                        <Play className="ml-0.5 h-4 w-4 fill-current sm:h-3.5 sm:w-3.5" />
                       )}
                     </button>
 
-                    {/* Volume Mute + Slider */}
+                    {/* Volume Mute + Slider (slider hidden on narrow mobile; hardware volume + mute toggle used) */}
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={toggleMute}
                         aria-label={isMuted ? 'Unmute' : 'Mute'}
                         title="Mute / Unmute (M)"
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+                        className="flex h-9 w-9 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white active:scale-95 sm:h-7 sm:w-7"
                       >
                         {effectiveVolume === 0 ? (
                           <VolumeX className="h-4 w-4 text-[#E5484D]" />
@@ -571,7 +581,7 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                         onChange={(event) =>
                           handleVolumeChange(Number(event.target.value))
                         }
-                        className="h-1 w-16 cursor-pointer accent-[#E5484D] sm:w-20"
+                        className="hidden h-1 w-20 cursor-pointer accent-[#E5484D] sm:block"
                       />
                     </div>
 
@@ -590,7 +600,7 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                       type="button"
                       onClick={cyclePlaybackRate}
                       title="Playback speed"
-                      className="rounded-md border border-white/15 bg-white/8 px-2 py-1 text-[10px] font-semibold text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
+                      className="rounded-md border border-white/15 bg-white/8 px-2.5 py-1.5 text-[10px] font-semibold text-zinc-200 transition-colors hover:border-white/30 hover:text-white active:scale-95 sm:px-2 sm:py-1"
                     >
                       {playbackRate}x
                     </button>
@@ -602,12 +612,12 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                         isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'
                       }
                       title="Fullscreen (F)"
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+                      className="flex h-9 w-9 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white active:scale-95 sm:h-7 sm:w-7"
                     >
                       {isFullscreen ? (
-                        <Minimize className="h-3.5 w-3.5" />
+                        <Minimize className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       ) : (
-                        <Maximize className="h-3.5 w-3.5" />
+                        <Maximize className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       )}
                     </button>
                   </div>

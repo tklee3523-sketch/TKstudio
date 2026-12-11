@@ -166,6 +166,23 @@ export function App() {
     setIsPlaying(true);
   }, []);
 
+  const handleActivateClip = useCallback(
+    (clip: TimelineClip, timeSec?: number) => {
+      if (activeCategory !== 'all' && activeCategory !== clip.category) {
+        setActiveCategory(clip.category);
+      }
+      const targetTime =
+        typeof timeSec === 'number' &&
+        timeSec >= clip.startSec &&
+        timeSec < clip.endSec
+          ? timeSec
+          : clip.startSec + 0.01;
+      setCurrentTime(targetTime);
+      setIsPlaying(true);
+    },
+    [activeCategory],
+  );
+
   const handleShuttle = useCallback(
     (direction: -1 | 1) => {
       if (activeClips.length === 0) return;
@@ -355,6 +372,7 @@ export function App() {
               activeClipId={activeClip?.id ?? null}
               activeCategory={activeCategory}
               onSelectCategory={handleSelectCategory}
+              onActivateClip={handleActivateClip}
               onSeek={handleSeek}
               onOpenModal={handleOpenModal}
             />

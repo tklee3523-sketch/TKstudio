@@ -11,6 +11,7 @@ interface TimelineProps {
   activeClipId: string | null;
   activeCategory: PortfolioCategory;
   onSelectCategory: (category: PortfolioCategory) => void;
+  onActivateClip: (clip: TimelineClip, timeSec?: number) => void;
   onSeek: (timeSec: number) => void;
   onOpenModal: (clip: TimelineClip) => void;
 }
@@ -19,6 +20,7 @@ interface HoverState {
   timeSec: number;
   percent: number;
   clip: TimelineClip | null;
+  isDisabledClip: boolean;
   clientX: number;
   clientY: number;
 }
@@ -30,12 +32,16 @@ export function Timeline({
   activeClipId,
   activeCategory,
   onSelectCategory,
+  onActivateClip,
   onSeek,
   onOpenModal,
 }: TimelineProps) {
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubPointerType, setScrubPointerType] = useState<string>('mouse');
   const [hoverState, setHoverState] = useState<HoverState | null>(null);
+  const [hoveredDisabledClip, setHoveredDisabledClip] =
+    useState<TimelineClip | null>(null);
 
   const enabledClips =
     activeCategory === 'all'
@@ -70,7 +76,7 @@ export function Timeline({
     [enabledClips],
   );
 
-  // Drag scrubbing on the timeline ruler/tracks
+  // Drag scrubbing on the timeline ruler/tracks (supports touch & pointercancel)
   useEffect(() => {
     if (!isScrubbing) return;
 
@@ -82,44 +88,65 @@ export function Timeline({
         timeSec,
         percent,
         clip,
+        isDisabledClip: false,
         clientX: event.clientX,
         clientY: event.clientY,
       });
     };
 
-    const handleUp = () => {
+    const handleEnd = () => {
       setIsScrubbing(false);
+      if (scrubPointerType === 'touch') {
+        setHoverState(null);
+      }
     };
 
     window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
     return () => {
       window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointerup', handleEnd);
+      window.removeEventListener('pointercancel', handleEnd);
     };
-  }, [isScrubbing, getTimeFromClientX, getClipAtTime, onSeek]);
+  }, [isScrubbing, scrubPointerType, getTimeFromClientX, getClipAtTime, onSeek]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    const { timeSec } = getTimeFromClientX(event.clientX);
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const { timeSec, percent } = getTimeFromClientX(event.clientX);
     onSeek(timeSec);
+    setScrubPointerType(event.pointerType);
     setIsScrubbing(true);
+    if (event.pointerType === 'touch') {
+      const clip = getClipAtTime(timeSec);
+      setHoverState({
+        timeSec,
+        percent,
+        clip,
+        isDisabledClip: false,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
+    }
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'touch') return;
     const { timeSec, percent } = getTimeFromClientX(event.clientX);
-    const clip = getClipAtTime(timeSec);
+    const enabledClip = getClipAtTime(timeSec);
+    const previewClip = hoveredDisabledClip ?? enabledClip;
     setHoverState({
       timeSec,
       percent,
-      clip,
+      clip: previewClip,
+      isDisabledClip: Boolean(hoveredDisabledClip),
       clientX: event.clientX,
       clientY: event.clientY,
     });
   };
 
   const handlePointerLeave = () => {
+    setHoveredDisabledClip(null);
     if (!isScrubbing) {
       setHoverState(null);
     }
@@ -182,11 +209,20 @@ export function Timeline({
           </span>
         </div>
         <div className="space-y-0.5 px-2.5 py-2">
-          <p className="truncate font-display text-xs font-semibold text-white">
-            {clip.title}
-          </p>
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="truncate font-display text-xs font-semibold text-white">
+              {clip.title}
+            </p>
+            {hoverState.isDisabledClip && (
+              <span className="shrink-0 rounded bg-[#E5484D]/20 px-1 py-0.5 font-mono text-[8px] font-semibold uppercase text-[#E5484D]">
+                Switch
+              </span>
+            )}
+          </div>
           <p className="truncate font-mono text-[10px] text-zinc-400">
-            {clip.role}
+            {hoverState.isDisabledClip
+              ? `Click to solo ${clip.trackCode} · ${clip.trackLabel}`
+              : clip.role}
           </p>
         </div>
       </div>
@@ -199,16 +235,28 @@ export function Timeline({
       className="select-none overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
     >
       {/* Timeline Header Bar */}
-      <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2 sm:px-4">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-300">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-300">
             SEQUENCE TIMELINE
           </span>
-          <span className="hidden font-mono text-[10px] text-zinc-500 sm:inline">
-            Click to jump · Double-click clip for sound
-          </span>
+          {isScrubbing && scrubPointerType === 'touch' && hoverState ? (
+            <span className="truncate rounded bg-[#E5484D]/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-100">
+              {formatShortTime(hoverState.timeSec)}
+              {hoverState.clip ? ` · ${hoverState.clip.title}` : ''}
+            </span>
+          ) : (
+            <>
+              <span className="hidden font-mono text-[10px] text-zinc-500 sm:inline">
+                Click to jump · Double-click clip for sound
+              </span>
+              <span className="truncate font-mono text-[10px] text-zinc-500 sm:hidden">
+                Drag to scrub
+              </span>
+            </>
+          )}
         </div>
-        <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+        <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-500">
           24 FPS · {enabledClips.length}
           {activeCategory !== 'all' ? `/${clips.length}` : ''} CLIPS
         </span>
@@ -302,7 +350,7 @@ export function Timeline({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerLeave={handlePointerLeave}
-          className="relative cursor-pointer overflow-hidden bg-[#0A0A0D]"
+          className="relative cursor-pointer touch-none overflow-hidden bg-[#0A0A0D]"
         >
           {/* Timecode Ruler */}
           <div className="relative h-7 border-b border-white/10 bg-[#0E0E11]">
@@ -373,14 +421,44 @@ export function Timeline({
                     return (
                       <div
                         key={clip.id}
-                        onDoubleClick={(event) => {
-                          if (isTrackDisabled) return;
+                        onPointerEnter={(event) => {
+                          if (event.pointerType === 'touch') return;
+                          if (isTrackDisabled) {
+                            setHoveredDisabledClip(clip);
+                          }
+                        }}
+                        onPointerLeave={() => {
+                          if (isTrackDisabled) {
+                            setHoveredDisabledClip((prev) =>
+                              prev?.id === clip.id ? null : prev,
+                            );
+                          }
+                        }}
+                        onPointerDown={(event) => {
+                          if (!isTrackDisabled) return;
+                          if (event.pointerType === 'mouse' && event.button !== 0) {
+                            return;
+                          }
                           event.stopPropagation();
+                          const { timeSec } = getTimeFromClientX(event.clientX);
+                          setHoveredDisabledClip(null);
+                          onActivateClip(clip, timeSec);
+                        }}
+                        onDoubleClick={(event) => {
+                          event.stopPropagation();
+                          if (isTrackDisabled) {
+                            onActivateClip(clip);
+                          }
                           onOpenModal(clip);
                         }}
+                        title={
+                          isTrackDisabled
+                            ? `Switch to ${clip.trackCode} ${clip.trackLabel} and play "${clip.title}"`
+                            : clip.title
+                        }
                         className={`group/clip absolute bottom-1.5 top-1.5 overflow-hidden rounded-md border transition-all ${
                           isTrackDisabled
-                            ? 'pointer-events-none border-white/6 bg-[#101013] opacity-25 grayscale'
+                            ? 'cursor-pointer border-white/8 bg-[#101013] opacity-25 grayscale hover:border-white/30 hover:opacity-65 hover:grayscale-0'
                             : isActive
                               ? 'border-white/40 bg-[#1F1F24]'
                               : 'border-white/12 bg-[#16161A] hover:border-white/25 hover:bg-[#1C1C21]'

@@ -228,15 +228,23 @@ export function ProgramMonitor({
         </div>
       </div>
 
-      {/* Main Viewport: click anywhere to toggle Play/Pause; hover/click reveals controls and auto-hides while playing */}
+      {/* Main Viewport: click/tap anywhere to toggle Play/Pause; mouse hover or click reveals controls and auto-hides while playing */}
       <div
         role="button"
         tabIndex={0}
         onClick={handleViewportClick}
-        onMouseEnter={() => revealControls(isPlaying)}
-        onMouseMove={() => revealControls(isPlaying)}
-        onMouseLeave={() => {
-          if (isPlaying) {
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'mouse') {
+            revealControls(isPlaying);
+          }
+        }}
+        onPointerMove={(event) => {
+          if (event.pointerType === 'mouse') {
+            revealControls(isPlaying);
+          }
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'mouse' && isPlaying) {
             clearHideTimer();
             setControlsVisible(false);
           }
@@ -352,11 +360,11 @@ export function ProgramMonitor({
               onClick={(event) => {
                 event.stopPropagation();
                 onPrevClip();
-                revealControls(isPlaying);
+                revealControls(true);
               }}
               aria-label="Previous clip (J)"
               title="Previous clip (J)"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/60 text-zinc-200 backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-black/80 hover:text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/60 text-zinc-200 backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-black/80 hover:text-white active:scale-95 sm:h-10 sm:w-10"
             >
               <SkipBack className="h-4 w-4" />
             </button>
@@ -369,7 +377,7 @@ export function ProgramMonitor({
               }}
               aria-label={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
               title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
-              className="flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-white/95 text-zinc-950 shadow-2xl backdrop-blur-md transition-transform hover:scale-105 hover:bg-white sm:h-16 sm:w-16"
+              className="flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-white/95 text-zinc-950 shadow-2xl backdrop-blur-md transition-transform hover:scale-105 hover:bg-white active:scale-95 sm:h-16 sm:w-16"
             >
               {isPlaying ? (
                 <Pause className="h-6 w-6 fill-current sm:h-7 sm:w-7" />
@@ -383,11 +391,11 @@ export function ProgramMonitor({
               onClick={(event) => {
                 event.stopPropagation();
                 onNextClip();
-                revealControls(isPlaying);
+                revealControls(true);
               }}
               aria-label="Next clip (L)"
               title="Next clip (L)"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/60 text-zinc-200 backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-black/80 hover:text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/60 text-zinc-200 backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-black/80 hover:text-white active:scale-95 sm:h-10 sm:w-10"
             >
               <SkipForward className="h-4 w-4" />
             </button>
