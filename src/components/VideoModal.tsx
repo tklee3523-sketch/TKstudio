@@ -22,6 +22,7 @@ import {
   initYoutubePlayerBridge,
   sendYoutubeCommand,
 } from '../utils/youtube';
+import { ThumbnailImage } from './ThumbnailImage';
 
 interface VideoModalProps {
   clip: TimelineClip | null;
@@ -37,6 +38,8 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
   const hideTimerRef = useRef<number | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(true);
+  const [iframeReady, setIframeReady] = useState(false);
+  const [hasEnded, setHasEnded] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isSeeking, setIsSeeking] = useState(false);
@@ -98,6 +101,8 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
   useEffect(() => {
     if (!clip) return;
     setIsPlaying(true);
+    setIframeReady(false);
+    setHasEnded(false);
     setCurrentTime(0);
     setDuration(0);
     setIsSeeking(false);
@@ -161,11 +166,16 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
       if (typeof data.info === 'number') {
         if (data.info === 1) {
           setIsPlaying(true);
+          setIframeReady(true);
+          setHasEnded(false);
           disableYoutubeCaptions(iframeRef.current);
         } else if (data.info === 3) {
           disableYoutubeCaptions(iframeRef.current);
-        } else if (data.info === 2 || data.info === 0) {
+        } else if (data.info === 2) {
           setIsPlaying(false);
+        } else if (data.info === 0) {
+          setIsPlaying(false);
+          setHasEnded(true);
         }
         return;
       }
@@ -187,11 +197,16 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
         if (typeof info.playerState === 'number') {
           if (info.playerState === 1) {
             setIsPlaying(true);
+            setIframeReady(true);
+            setHasEnded(false);
             disableYoutubeCaptions(iframeRef.current);
           } else if (info.playerState === 3) {
             disableYoutubeCaptions(iframeRef.current);
-          } else if (info.playerState === 2 || info.playerState === 0) {
+          } else if (info.playerState === 2) {
             setIsPlaying(false);
+          } else if (info.playerState === 0) {
+            setIsPlaying(false);
+            setHasEnded(true);
           }
         }
       }
@@ -212,13 +227,28 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
   }, []);
 
   const togglePlay = useCallback(() => {
+    if (hasEnded) {
+      setHasEnded(false);
+      setCurrentTime(0);
+      sendCommand('seekTo', [0, true]);
+      sendCommand('playVideo');
+      setIsPlaying(true);
+      revealControls(true);
+      return;
+    }
+    if (!iframeReady) {
+      sendCommand('playVideo');
+      setIsPlaying(true);
+      revealControls(true);
+      return;
+    }
     setIsPlaying((prev) => {
       const next = !prev;
       sendCommand(next ? 'playVideo' : 'pauseVideo');
       revealControls(next);
       return next;
     });
-  }, [sendCommand, revealControls]);
+  }, [hasEnded, iframeReady, sendCommand, revealControls]);
 
   const seekTo = useCallback(
     (seconds: number) => {
@@ -379,7 +409,9 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={(event) => event.stopPropagation()}
             className={`relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-white/15 bg-[#111113] shadow-2xl ${
-              isVertical ? 'max-w-[420px]' : 'max-w-4xl'
+              isVertical
+                ? 'max-w-[min(420px,calc(72dvh*9/16))]'
+                : 'max-w-[min(56rem,calc(72dvh*16/9))]'
             }`}
           >
             {/* Modal Header */}
@@ -435,28 +467,44 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                   setControlsVisible(false);
                 }
               }}
-              className={`relative min-h-0 w-full flex-1 cursor-pointer select-none overflow-hidden bg-black ${
+              className={`relative flex min-h-0 w-full flex-1 cursor-pointer select-none items-center justify-center overflow-hidden bg-black ${
                 isFullscreen
                   ? 'h-screen w-screen'
                   : isVertical
-                    ? 'aspect-[9/16] max-h-[72dvh]'
-                    : 'aspect-video max-h-[72dvh]'
+                    ? 'aspect-[9/16]'
+                    : 'aspect-video'
               }`}
             >
-              <iframe
-                ref={iframeRef}
-                key={clip.id}
-                src={getYoutubeModalEmbedUrl(clip.youtubeId, clip.aspect)}
-                title={clip.title}
-                referrerPolicy="strict-origin-when-cross-origin"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                onLoad={initYoutubeBridge}
-                className={`pointer-events-none absolute inset-x-0 w-full border-0 ${
-                  isVertical
-                    ? '-top-[90px] h-[calc(100%+180px)]'
-                    : '-top-[120px] h-[calc(100%+240px)]'
+              {/* Exact-aspect inner stage so vertical overscan clips 100% of YouTube chrome & pause overlays */}
+              <div
+                className={`relative overflow-hidden bg-black ${
+                  isFullscreen
+                    ? isVertical
+                      ? 'aspect-[9/16] h-full max-w-full'
+                      : 'aspect-video max-h-full w-full'
+                    : 'h-full w-full'
                 }`}
-              />
+              >
+                <ThumbnailImage
+                  youtubeId={clip.youtubeId}
+                  localThumbnail={clip.localThumbnail}
+                  alt={clip.title}
+                  loading="eager"
+                  className="h-full w-full object-cover"
+                />
+                <iframe
+                  ref={iframeRef}
+                  key={clip.id}
+                  src={getYoutubeModalEmbedUrl(clip.youtubeId, clip.aspect)}
+                  title={clip.title}
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  onLoad={initYoutubeBridge}
+                  className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-200 ${
+                    iframeReady && !hasEnded ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              </div>
 
               {/* Center Play / Pause / ±5s Overlay */}
               <div

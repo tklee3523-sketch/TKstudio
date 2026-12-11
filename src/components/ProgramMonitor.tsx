@@ -48,6 +48,7 @@ export function ProgramMonitor({
   const hideTimerRef = useRef<number | null>(null);
 
   const [controlsVisible, setControlsVisible] = useState(false);
+  const [iframePlaying, setIframePlaying] = useState(false);
 
   // Debounce YouTube iframe mounting slightly so rapid timeline clicks/scrubbing stay smooth.
   const [debouncedClipId, setDebouncedClipId] = useState<string | null>(
@@ -55,6 +56,7 @@ export function ProgramMonitor({
   );
 
   useEffect(() => {
+    setIframePlaying(false);
     if (!activeClip) {
       setDebouncedClipId(null);
       return;
@@ -156,10 +158,14 @@ export function ProgramMonitor({
             ? data.info.playerState
             : undefined;
 
-      if (
+      if (state === 1) {
+        setIframePlaying(true);
+        disableYoutubeCaptions(iframeRef.current);
+      } else if (state === 0) {
+        setIframePlaying(false);
+      } else if (
         data.event === 'onReady' ||
         data.event === 'initialDelivery' ||
-        state === 1 ||
         state === 3
       ) {
         disableYoutubeCaptions(iframeRef.current);
@@ -345,13 +351,15 @@ export function ProgramMonitor({
                   referrerPolicy="strict-origin-when-cross-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   onLoad={handleIframeLoad}
-                  className="pointer-events-none absolute inset-x-0 -top-[90px] h-[calc(100%+180px)] w-full border-0"
+                  className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-200 ${
+                    iframePlaying ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
               )}
             </div>
           </div>
         ) : (
-          <div className="relative h-full w-full">
+          <div className="relative h-full w-full overflow-hidden">
             <ThumbnailImage
               youtubeId={activeClip.youtubeId}
               localThumbnail={activeClip.localThumbnail}
@@ -370,7 +378,9 @@ export function ProgramMonitor({
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 onLoad={handleIframeLoad}
-                className="pointer-events-none absolute inset-x-0 -top-[120px] h-[calc(100%+240px)] w-full border-0"
+                className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-200 ${
+                  iframePlaying ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             )}
           </div>
