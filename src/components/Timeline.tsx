@@ -37,10 +37,10 @@ export function Timeline({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [hoverState, setHoverState] = useState<HoverState | null>(null);
 
-  const visibleTracks =
+  const enabledClips =
     activeCategory === 'all'
-      ? TRACKS
-      : TRACKS.filter((t) => t.id === activeCategory);
+      ? clips
+      : clips.filter((c) => c.category === activeCategory);
 
   const getTimeFromClientX = useCallback(
     (clientX: number): { timeSec: number; percent: number } => {
@@ -61,14 +61,13 @@ export function Timeline({
 
   const getClipAtTime = useCallback(
     (timeSec: number): TimelineClip | null => {
-      if (clips.length === 0) return null;
+      if (enabledClips.length === 0) return null;
       return (
-        clips.find((c) => timeSec >= c.startSec && timeSec < c.endSec) ??
-        clips[clips.length - 1] ??
+        enabledClips.find((c) => timeSec >= c.startSec && timeSec < c.endSec) ??
         null
       );
     },
-    [clips],
+    [enabledClips],
   );
 
   // Drag scrubbing on the timeline ruler/tracks
@@ -210,7 +209,8 @@ export function Timeline({
           </span>
         </div>
         <span className="font-mono text-[10px] tabular-nums text-zinc-500">
-          24 FPS · {clips.length} CLIPS
+          24 FPS · {enabledClips.length}
+          {activeCategory !== 'all' ? `/${clips.length}` : ''} CLIPS
         </span>
       </div>
 
@@ -235,9 +235,11 @@ export function Timeline({
               </span>
             )}
           </button>
-          {visibleTracks.map((track) => {
+          {TRACKS.map((track) => {
             const isSelectedTrack = activeCategory === track.id;
-            const isPlayingTrack = clips.some(
+            const isTrackDisabled =
+              activeCategory !== 'all' && activeCategory !== track.id;
+            const isPlayingTrack = enabledClips.some(
               (c) => c.id === activeClipId && c.category === track.id,
             );
 
@@ -251,13 +253,15 @@ export function Timeline({
                 aria-pressed={isSelectedTrack}
                 title={
                   isSelectedTrack
-                    ? `Show all tracks (currently ${track.label})`
-                    : `Filter by ${track.label}`
+                    ? `Click again to return to All (${track.label})`
+                    : `Activate ${track.label} track`
                 }
-                className={`relative flex h-14 w-full items-center gap-2 border-b border-white/6 px-2.5 text-left transition-colors last:border-b-0 sm:px-3 ${
+                className={`relative flex h-14 w-full items-center gap-2 border-b border-white/6 px-2.5 text-left transition-all last:border-b-0 sm:px-3 ${
                   isSelectedTrack
-                    ? 'bg-white/[0.07] text-white'
-                    : 'hover:bg-white/[0.04]'
+                    ? 'bg-white/[0.08] text-white'
+                    : isTrackDisabled
+                      ? 'opacity-35 hover:bg-white/[0.03] hover:opacity-75'
+                      : 'hover:bg-white/[0.04]'
                 }`}
               >
                 {(isSelectedTrack || isPlayingTrack) && (
@@ -337,18 +341,23 @@ export function Timeline({
               ))}
             </div>
 
-            {visibleTracks.map((track) => {
+            {TRACKS.map((track) => {
               const trackClips = clips.filter((c) => c.category === track.id);
+              const isTrackDisabled =
+                activeCategory !== 'all' && activeCategory !== track.id;
+
               return (
                 <div
                   key={track.id}
-                  className="relative h-14 border-b border-white/6 last:border-b-0"
+                  className={`relative h-14 border-b border-white/6 transition-opacity last:border-b-0 ${
+                    isTrackDisabled ? 'bg-[#070709]/80' : ''
+                  }`}
                 >
                   {trackClips.map((clip) => {
                     const leftPct = (clip.startSec / totalDuration) * 100;
                     const widthPct =
                       ((clip.endSec - clip.startSec) / totalDuration) * 100;
-                    const isActive = clip.id === activeClipId;
+                    const isActive = !isTrackDisabled && clip.id === activeClipId;
                     const localProgress = isActive
                       ? Math.min(
                           100,
@@ -365,13 +374,16 @@ export function Timeline({
                       <div
                         key={clip.id}
                         onDoubleClick={(event) => {
+                          if (isTrackDisabled) return;
                           event.stopPropagation();
                           onOpenModal(clip);
                         }}
-                        className={`group/clip absolute bottom-1.5 top-1.5 overflow-hidden rounded-md border transition-colors ${
-                          isActive
-                            ? 'border-white/40 bg-[#1F1F24]'
-                            : 'border-white/12 bg-[#16161A] hover:border-white/25 hover:bg-[#1C1C21]'
+                        className={`group/clip absolute bottom-1.5 top-1.5 overflow-hidden rounded-md border transition-all ${
+                          isTrackDisabled
+                            ? 'pointer-events-none border-white/6 bg-[#101013] opacity-25 grayscale'
+                            : isActive
+                              ? 'border-white/40 bg-[#1F1F24]'
+                              : 'border-white/12 bg-[#16161A] hover:border-white/25 hover:bg-[#1C1C21]'
                         }`}
                         style={{
                           left: `calc(${leftPct}% + 2px)`,

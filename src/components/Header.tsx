@@ -65,7 +65,11 @@ export function Header({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => onSelectCategory(option.id)}
+                onClick={() =>
+                  onSelectCategory(
+                    option.id !== 'all' && isActive ? 'all' : option.id,
+                  )
+                }
                 className={`relative rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                   isActive
                     ? 'text-zinc-950'

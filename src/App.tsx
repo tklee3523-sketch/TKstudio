@@ -43,28 +43,46 @@ export function App() {
 
   const wasPlayingBeforeModalRef = useRef(true);
 
-  const { clips, totalDuration } = useMemo(
-    () => buildTimelineClips(activeCategory, items),
-    [activeCategory, items],
+  // Keep all clips at their fixed master timeline positions regardless of category filter
+  const { clips: allClips, totalDuration } = useMemo(
+    () => buildTimelineClips('all', items),
+    [items],
   );
 
-  // Clamp currentTime if clips were edited or deleted
-  useEffect(() => {
-    setCurrentTime((prev) => (prev >= totalDuration ? 0 : prev));
-  }, [totalDuration]);
+  // Enabled clips for the currently selected track (or all tracks)
+  const activeClips = useMemo(
+    () =>
+      activeCategory === 'all'
+        ? allClips
+        : allClips.filter((clip) => clip.category === activeCategory),
+    [allClips, activeCategory],
+  );
 
-  // Derive active clip from current playhead position
+  // Keep currentTime aligned to an enabled clip when items or activeCategory change
+  useEffect(() => {
+    if (activeClips.length === 0) return;
+    setCurrentTime((prev) => {
+      const inEnabled = activeClips.some(
+        (clip) => prev >= clip.startSec && prev < clip.endSec,
+      );
+      return inEnabled ? prev : activeClips[0].startSec + 0.01;
+    });
+  }, [activeClips]);
+
+  // Derive active clip from current playhead position among enabled clips
   const activeClip = useMemo<TimelineClip | null>(() => {
-    if (clips.length === 0) return null;
-    const found = clips.find(
+    if (activeClips.length === 0) return null;
+    const found = activeClips.find(
       (clip) => currentTime >= clip.startSec && currentTime < clip.endSec,
     );
-    return found ?? clips[clips.length - 1];
-  }, [clips, currentTime]);
+    return found ?? activeClips[0];
+  }, [activeClips, currentTime]);
 
-  // Continuous timeline playhead clock (never paused by hover)
+  // Continuous timeline playhead clock (skips disabled tracks when a single track is soloed)
   useEffect(() => {
-    if (!isPlaying || modalClip || adminModal || clips.length === 0) return;
+    if (!isPlaying || modalClip || adminModal || activeClips.length === 0) {
+      return;
+    }
 
     let frameId = 0;
     let lastTs = performance.now();
@@ -74,46 +92,92 @@ export function App() {
       lastTs = now;
       setCurrentTime((prev) => {
         const next = prev + deltaSec;
-        return next >= totalDuration ? next % totalDuration : next;
+        const insideActive = activeClips.some(
+          (clip) => next >= clip.startSec && next < clip.endSec,
+        );
+        if (insideActive) {
+          return next;
+        }
+        const upcoming = activeClips.find((clip) => clip.startSec >= next - 0.001);
+        return (upcoming ?? activeClips[0]).startSec + 0.001;
       });
       frameId = window.requestAnimationFrame(tick);
     };
 
     frameId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frameId);
-  }, [isPlaying, modalClip, adminModal, clips.length, totalDuration]);
+  }, [isPlaying, modalClip, adminModal, activeClips]);
 
-  const handleSelectCategory = useCallback((category: PortfolioCategory) => {
-    setActiveCategory(category);
-    setCurrentTime(0);
-  }, []);
+  const handleSelectCategory = useCallback(
+    (category: PortfolioCategory) => {
+      setActiveCategory(category);
+      const targetClips =
+        category === 'all'
+          ? allClips
+          : allClips.filter((clip) => clip.category === category);
+      if (targetClips.length > 0) {
+        setCurrentTime(targetClips[0].startSec + 0.01);
+        setIsPlaying(true);
+      } else {
+        setCurrentTime(0);
+      }
+    },
+    [allClips],
+  );
 
   const handleSeek = useCallback(
     (timeSec: number) => {
+      if (activeClips.length === 0) return;
       const clamped = Math.min(
         Math.max(0, timeSec),
         Math.max(0, totalDuration - 0.01),
       );
-      setCurrentTime(clamped);
+
+      // If seeking within an enabled clip, jump directly there;
+      // otherwise snap to the nearest enabled clip when a track is soloed.
+      const directClip = activeClips.find(
+        (clip) => clamped >= clip.startSec && clamped < clip.endSec,
+      );
+
+      if (directClip) {
+        setCurrentTime(clamped);
+      } else {
+        let nearest = activeClips[0];
+        let minDist = Infinity;
+        for (const clip of activeClips) {
+          const dist = Math.min(
+            Math.abs(clamped - clip.startSec),
+            Math.abs(clamped - clip.endSec),
+          );
+          if (dist < minDist) {
+            minDist = dist;
+            nearest = clip;
+          }
+        }
+        setCurrentTime(nearest.startSec + 0.01);
+      }
+      setIsPlaying(true);
     },
-    [totalDuration],
+    [activeClips, totalDuration],
   );
 
   const handleSelectClip = useCallback((clip: TimelineClip) => {
     setCurrentTime(clip.startSec + 0.01);
+    setIsPlaying(true);
   }, []);
 
   const handleShuttle = useCallback(
     (direction: -1 | 1) => {
-      if (clips.length === 0) return;
+      if (activeClips.length === 0) return;
       const currentIndex = activeClip
-        ? clips.findIndex((c) => c.id === activeClip.id)
+        ? activeClips.findIndex((c) => c.id === activeClip.id)
         : 0;
       const nextIndex =
-        (currentIndex + direction + clips.length) % clips.length;
-      setCurrentTime(clips[nextIndex].startSec + 0.01);
+        (currentIndex + direction + activeClips.length) % activeClips.length;
+      setCurrentTime(activeClips[nextIndex].startSec + 0.01);
+      setIsPlaying(true);
     },
-    [clips, activeClip],
+    [activeClips, activeClip],
   );
 
   const handleOpenModal = useCallback(
@@ -183,7 +247,7 @@ export function App() {
       <Header
         activeCategory={activeCategory}
         onSelectCategory={handleSelectCategory}
-        totalCount={clips.length}
+        totalCount={activeClips.length}
       />
 
       <main className="mx-auto max-w-[1600px] px-3 pb-14 pt-32 sm:px-5 md:pt-20">
@@ -285,7 +349,7 @@ export function App() {
             />
 
             <Timeline
-              clips={clips}
+              clips={allClips}
               totalDuration={totalDuration}
               currentTime={currentTime}
               activeClipId={activeClip?.id ?? null}
@@ -297,7 +361,7 @@ export function App() {
           </div>
 
           <SelectedWorksPanel
-            clips={clips}
+            clips={activeClips}
             activeClipId={activeClip?.id ?? null}
             isAdmin={isAdmin}
             onSelectClip={handleSelectClip}
