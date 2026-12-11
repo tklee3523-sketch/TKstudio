@@ -111,10 +111,10 @@ export function App() {
   const handleSelectCategory = useCallback(
     (category: PortfolioCategory) => {
       setActiveCategory(category);
-      const targetClips =
-        category === 'all'
-          ? allClips
-          : allClips.filter((clip) => clip.category === category);
+      if (category === 'all') {
+        return;
+      }
+      const targetClips = allClips.filter((clip) => clip.category === category);
       if (targetClips.length > 0) {
         setCurrentTime(targetClips[0].startSec + 0.01);
         setIsPlaying(true);
