@@ -64,16 +64,26 @@ export function getYoutubeModalEmbedUrl(
   const params = new URLSearchParams({
     autoplay: '1',
     controls: '0',
+    disablekb: '1',
+    fs: '0',
     rel: '0',
     modestbranding: '1',
     playsinline: '1',
     cc_load_policy: '0',
     iv_load_policy: '3',
+    enablejsapi: '1',
   });
 
   if (aspect === '9:16') {
     params.set('loop', '1');
     params.set('playlist', youtubeId);
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    /^https?:\/\//.test(window.location.origin)
+  ) {
+    params.set('origin', window.location.origin);
   }
 
   return `https://www.youtube.com/embed/${encodeURIComponent(youtubeId)}?${params.toString()}`;

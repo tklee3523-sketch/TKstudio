@@ -290,6 +290,7 @@ export function App() {
               currentTime={currentTime}
               activeClipId={activeClip?.id ?? null}
               activeCategory={activeCategory}
+              onSelectCategory={handleSelectCategory}
               onSeek={handleSeek}
               onOpenModal={handleOpenModal}
             />

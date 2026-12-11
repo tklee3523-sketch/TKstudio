@@ -10,6 +10,7 @@ interface TimelineProps {
   currentTime: number;
   activeClipId: string | null;
   activeCategory: PortfolioCategory;
+  onSelectCategory: (category: PortfolioCategory) => void;
   onSeek: (timeSec: number) => void;
   onOpenModal: (clip: TimelineClip) => void;
 }
@@ -28,6 +29,7 @@ export function Timeline({
   currentTime,
   activeClipId,
   activeCategory,
+  onSelectCategory,
   onSeek,
   onOpenModal,
 }: TimelineProps) {
@@ -214,24 +216,80 @@ export function Timeline({
 
       {/* Main Grid: Left Track Labels + Right Interactive Lanes */}
       <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[128px_minmax(0,1fr)]">
-        {/* Left Track Header Column */}
+        {/* Left Track Header Column — synced with Header category filter */}
         <div className="border-r border-white/10 bg-[#0D0D10]">
-          <div className="flex h-7 items-center border-b border-white/10 px-2.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500 sm:px-3">
-            TRACKS
-          </div>
-          {visibleTracks.map((track) => (
-            <div
-              key={track.id}
-              className="flex h-14 items-center gap-2 border-b border-white/6 px-2.5 last:border-b-0 sm:px-3"
-            >
-              <span className="rounded border border-white/10 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
-                {track.code}
+          <button
+            type="button"
+            onClick={() => onSelectCategory('all')}
+            title="Show all tracks"
+            className={`flex h-7 w-full items-center justify-between border-b border-white/10 px-2.5 text-left font-mono text-[10px] uppercase tracking-wider transition-colors sm:px-3 ${
+              activeCategory === 'all'
+                ? 'text-zinc-300'
+                : 'text-zinc-400 hover:bg-white/5 hover:text-white'
+            }`}
+          >
+            <span>TRACKS</span>
+            {activeCategory !== 'all' && (
+              <span className="rounded bg-white/10 px-1 py-0.5 text-[8px] text-zinc-200">
+                ALL
               </span>
-              <span className="truncate text-[11px] font-medium text-zinc-400">
-                {track.label}
-              </span>
-            </div>
-          ))}
+            )}
+          </button>
+          {visibleTracks.map((track) => {
+            const isSelectedTrack = activeCategory === track.id;
+            const isPlayingTrack = clips.some(
+              (c) => c.id === activeClipId && c.category === track.id,
+            );
+
+            return (
+              <button
+                key={track.id}
+                type="button"
+                onClick={() =>
+                  onSelectCategory(isSelectedTrack ? 'all' : track.id)
+                }
+                aria-pressed={isSelectedTrack}
+                title={
+                  isSelectedTrack
+                    ? `Show all tracks (currently ${track.label})`
+                    : `Filter by ${track.label}`
+                }
+                className={`relative flex h-14 w-full items-center gap-2 border-b border-white/6 px-2.5 text-left transition-colors last:border-b-0 sm:px-3 ${
+                  isSelectedTrack
+                    ? 'bg-white/[0.07] text-white'
+                    : 'hover:bg-white/[0.04]'
+                }`}
+              >
+                {(isSelectedTrack || isPlayingTrack) && (
+                  <span
+                    className={`absolute inset-y-0 left-0 w-0.5 ${
+                      isSelectedTrack ? 'bg-[#E5484D]' : 'bg-white/30'
+                    }`}
+                  />
+                )}
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                    isSelectedTrack
+                      ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
+                      : isPlayingTrack
+                        ? 'border-white/25 bg-zinc-800 text-white'
+                        : 'border-white/10 bg-zinc-900 text-zinc-300'
+                  }`}
+                >
+                  {track.code}
+                </span>
+                <span
+                  className={`truncate text-[11px] font-medium transition-colors ${
+                    isSelectedTrack || isPlayingTrack
+                      ? 'text-zinc-100'
+                      : 'text-zinc-400'
+                  }`}
+                >
+                  {track.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Right Interactive Timeline Lanes (Ruler + Tracks + Playhead + Skimmer) */}
