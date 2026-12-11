@@ -65,7 +65,7 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     category: 'production',
     aspect: '16:9',
     youtubeId: 'nP6Vxgnw_JM',
-    localThumbnail: '/thumbnails/production-01.png',
+    localThumbnail: '/thumbnails/production-01.webp',
     previewDuration: 8,
     runtimeLabel: '16:9',
     description:
@@ -80,7 +80,7 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     category: 'short-form',
     aspect: '9:16',
     youtubeId: '2gHBoqwmkmM',
-    localThumbnail: '/thumbnails/short-form-01.png',
+    localThumbnail: '/thumbnails/short-form-01.webp',
     previewDuration: 8,
     runtimeLabel: '9:16',
     description:
