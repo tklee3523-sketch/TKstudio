@@ -56,7 +56,27 @@ export function ProgramMonitor({
   }, [activeClip?.id]);
 
   if (!activeClip) {
-    return null;
+    return (
+      <section
+        aria-label="Program Monitor"
+        className="overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
+      >
+        <div className="flex items-center justify-between border-b border-white/10 px-4 py-2">
+          <span className="flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+            <span className="h-2 w-2 rounded-full bg-zinc-700" />
+            PGM MONITOR · NO SIGNAL
+          </span>
+        </div>
+        <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-black text-zinc-500">
+          <p className="font-mono text-xs uppercase tracking-widest text-zinc-400">
+            NO CLIPS IN THIS TRACK
+          </p>
+          <p className="text-xs text-zinc-600">
+            다른 카테고리를 선택하거나 로컬 관리자 모드에서 프로젝트를 추가해 주세요.
+          </p>
+        </div>
+      </section>
+    );
   }
 
   const isVertical = activeClip.aspect === '9:16';

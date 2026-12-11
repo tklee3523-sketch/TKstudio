@@ -46,7 +46,9 @@ export function AdminModal({
 }: AdminModalProps) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [copied, setCopied] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Reset form only when modal state identity changes (not on onClose re-renders)
   useEffect(() => {
     if (!state) return;
 
@@ -72,6 +74,12 @@ export function AdminModal({
     }
 
     setCopied(false);
+    setErrorMessage(null);
+  }, [state]);
+
+  // Body scroll lock & Escape key handler
+  useEffect(() => {
+    if (!state) return;
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -90,9 +98,12 @@ export function AdminModal({
   }, [state, onClose]);
 
   const parsedYoutubeId = extractYoutubeId(form.youtubeInput);
+  const hasInvalidYoutubeInput =
+    form.youtubeInput.trim().length > 0 && !parsedYoutubeId;
 
   const handleYoutubeInputChange = (value: string) => {
     const shorts = isYoutubeShortsUrl(value);
+    setErrorMessage(null);
     setForm((prev) => ({
       ...prev,
       youtubeInput: value,
@@ -105,7 +116,14 @@ export function AdminModal({
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!state || state.type === 'export') return;
-    if (!form.title.trim() || !parsedYoutubeId) return;
+    if (!form.title.trim()) {
+      setErrorMessage('프로젝트 제목을 입력해 주세요.');
+      return;
+    }
+    if (!parsedYoutubeId) {
+      setErrorMessage('유효한 YouTube URL 또는 11자리 영상 ID를 입력해 주세요.');
+      return;
+    }
 
     const payload: Omit<PortfolioItem, 'id'> = {
       title: form.title.trim(),
@@ -278,8 +296,17 @@ export function AdminModal({
                       value={form.youtubeInput}
                       onChange={(e) => handleYoutubeInputChange(e.target.value)}
                       placeholder="https://youtu.be/... 또는 https://youtube.com/shorts/... 또는 ID"
-                      className="w-full rounded-md border border-white/12 bg-[#09090B] px-3 py-2 font-mono text-zinc-100 placeholder:text-zinc-600 focus:border-white/35 focus:outline-none"
+                      className={`w-full rounded-md border bg-[#09090B] px-3 py-2 font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none ${
+                        hasInvalidYoutubeInput
+                          ? 'border-[#E5484D]/70 focus:border-[#E5484D]'
+                          : 'border-white/12 focus:border-white/35'
+                      }`}
                     />
+                    {hasInvalidYoutubeInput && (
+                      <p className="font-mono text-[10px] text-[#E5484D]">
+                        유효한 YouTube URL 또는 11자리 영상 ID 형식이 아닙니다.
+                      </p>
+                    )}
                   </label>
 
                   <label className="space-y-1">
@@ -456,6 +483,12 @@ export function AdminModal({
                     />
                   </label>
                 </div>
+
+                {errorMessage && (
+                  <p className="rounded-md border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 font-mono text-[11px] text-[#E5484D]">
+                    {errorMessage}
+                  </p>
+                )}
 
                 <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3">
                   <button

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ExternalLink,
@@ -33,6 +34,17 @@ export function SelectedWorksPanel({
   onEditProject,
   onDeleteProject,
 }: SelectedWorksPanelProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const timer = window.setTimeout(() => setConfirmDeleteId(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteId]);
+
+  useEffect(() => {
+    if (!isAdmin) setConfirmDeleteId(null);
+  }, [isAdmin]);
   return (
     <aside
       aria-label="Selected Works"
@@ -181,13 +193,34 @@ export function SelectedWorksPanel({
                           type="button"
                           onClick={(event) => {
                             event.stopPropagation();
-                            onDeleteProject(clip.id);
+                            if (confirmDeleteId === clip.id) {
+                              setConfirmDeleteId(null);
+                              onDeleteProject(clip.id);
+                            } else {
+                              setConfirmDeleteId(clip.id);
+                            }
                           }}
-                          aria-label={`Delete ${clip.title}`}
-                          title="Delete"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-white/10 bg-[#18181B] text-zinc-400 transition-colors hover:border-[#E5484D]/60 hover:text-[#E5484D]"
+                          aria-label={
+                            confirmDeleteId === clip.id
+                              ? `Confirm delete ${clip.title}`
+                              : `Delete ${clip.title}`
+                          }
+                          title={
+                            confirmDeleteId === clip.id
+                              ? 'Click again to delete'
+                              : 'Delete'
+                          }
+                          className={`flex h-7 items-center justify-center rounded-md border transition-colors ${
+                            confirmDeleteId === clip.id
+                              ? 'border-[#E5484D] bg-[#E5484D] px-1.5 font-mono text-[10px] font-semibold text-white'
+                              : 'w-7 border-white/10 bg-[#18181B] text-zinc-400 hover:border-[#E5484D]/60 hover:text-[#E5484D]'
+                          }`}
                         >
-                          <Trash2 className="h-3 w-3" />
+                          {confirmDeleteId === clip.id ? (
+                            'Del?'
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
                         </button>
                       </>
                     )}

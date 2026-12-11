@@ -130,6 +130,10 @@ export function App() {
     setIsPlaying(wasPlayingBeforeModalRef.current);
   }, []);
 
+  const handleCloseAdminModal = useCallback(() => {
+    setAdminModal(null);
+  }, []);
+
   const handleDeleteProject = useCallback(
     (id: string) => {
       deleteItem(id);
@@ -352,7 +356,7 @@ export function App() {
       <VideoModal clip={modalClip} onClose={handleCloseModal} />
       <AdminModal
         state={adminModal}
-        onClose={() => setAdminModal(null)}
+        onClose={handleCloseAdminModal}
         onSaveAdd={addItem}
         onSaveEdit={updateItem}
       />
