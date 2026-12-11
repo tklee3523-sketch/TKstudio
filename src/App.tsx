@@ -116,7 +116,12 @@ export function App() {
       }
       const targetClips = allClips.filter((clip) => clip.category === category);
       if (targetClips.length > 0) {
-        setCurrentTime(targetClips[0].startSec + 0.01);
+        setCurrentTime((prev) => {
+          const alreadyInTrack = targetClips.some(
+            (clip) => prev >= clip.startSec && prev < clip.endSec,
+          );
+          return alreadyInTrack ? prev : targetClips[0].startSec + 0.01;
+        });
         setIsPlaying(true);
       } else {
         setCurrentTime(0);
