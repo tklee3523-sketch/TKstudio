@@ -97,6 +97,7 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     category: 'video-journalist',
     aspect: '16:9',
     youtubeId: '-7dyDPKh2pc',
+    localThumbnail: '/thumbnails/video-journalist-01.webp',
     previewDuration: 8,
     runtimeLabel: '16:9',
     description:
@@ -114,6 +115,7 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     category: 'motion-2d',
     aspect: '16:9',
     youtubeId: 'VMWF5mPE1m4',
+    localThumbnail: '/thumbnails/motion-2d-01.webp',
     previewDuration: 8,
     runtimeLabel: '16:9',
     description:
