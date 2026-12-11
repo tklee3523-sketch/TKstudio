@@ -9,8 +9,11 @@ import {
 } from 'lucide-react';
 import type { PlayerMode, TimelineClip } from '../types/portfolio';
 import {
+  disableYoutubeCaptions,
   formatSMPTE,
   getYoutubePreviewEmbedUrl,
+  initYoutubePlayerBridge,
+  sendYoutubeCommand,
 } from '../utils/youtube';
 import { ThumbnailImage } from './ThumbnailImage';
 
@@ -104,17 +107,68 @@ export function ProgramMonitor({
   }, [clearHideTimer]);
 
   const syncYoutubePlayback = useCallback((playing: boolean) => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(
-      JSON.stringify({
-        event: 'command',
-        func: playing ? 'playVideo' : 'pauseVideo',
-        args: [],
-      }),
-      '*',
+    sendYoutubeCommand(
+      iframeRef.current,
+      playing ? 'playVideo' : 'pauseVideo',
     );
   }, []);
+
+  const handleIframeLoad = useCallback(() => {
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    initYoutubePlayerBridge(iframe, 101);
+    if (!isPlaying) {
+      syncYoutubePlayback(false);
+    }
+    window.setTimeout(() => disableYoutubeCaptions(iframeRef.current), 500);
+    window.setTimeout(() => disableYoutubeCaptions(iframeRef.current), 1500);
+  }, [isPlaying, syncYoutubePlayback]);
+
+  // Disable captions again when YouTube finishes loading or begins playback
+  useEffect(() => {
+    if (playerMode !== 'embed') return;
+
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== 'https://www.youtube.com' &&
+        event.origin !== 'https://www.youtube-nocookie.com'
+      ) {
+        return;
+      }
+      const win = iframeRef.current?.contentWindow;
+      if (!win || event.source !== win) return;
+
+      let data: {
+        event?: string;
+        info?: { playerState?: number } | number;
+      };
+      try {
+        data =
+          typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+      } catch {
+        return;
+      }
+
+      const state =
+        typeof data.info === 'number'
+          ? data.info
+          : typeof data.info === 'object' && data.info
+            ? data.info.playerState
+            : undefined;
+
+      if (
+        data.event === 'onReady' ||
+        data.event === 'initialDelivery' ||
+        state === 1 ||
+        state === 3
+      ) {
+        disableYoutubeCaptions(iframeRef.current);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [playerMode, debouncedClipId]);
 
   useEffect(() => {
     if (playerMode !== 'embed') return;
@@ -290,12 +344,8 @@ export function ProgramMonitor({
                   title={`${activeClip.title} muted preview`}
                   referrerPolicy="strict-origin-when-cross-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  onLoad={() => {
-                    if (!isPlaying) syncYoutubePlayback(false);
-                  }}
-                  className={`pointer-events-none absolute inset-0 h-full w-full scale-[1.03] border-0 transition-opacity duration-200 ${
-                    isPlaying ? 'opacity-100' : 'opacity-0'
-                  }`}
+                  onLoad={handleIframeLoad}
+                  className="pointer-events-none absolute inset-x-0 -top-[90px] h-[calc(100%+180px)] w-full border-0"
                 />
               )}
             </div>
@@ -319,12 +369,8 @@ export function ProgramMonitor({
                 title={`${activeClip.title} muted preview`}
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                onLoad={() => {
-                  if (!isPlaying) syncYoutubePlayback(false);
-                }}
-                className={`pointer-events-none absolute inset-0 h-full w-full scale-[1.02] border-0 transition-opacity duration-200 ${
-                  isPlaying ? 'opacity-100' : 'opacity-0'
-                }`}
+                onLoad={handleIframeLoad}
+                className="pointer-events-none absolute inset-x-0 -top-[120px] h-[calc(100%+240px)] w-full border-0"
               />
             )}
           </div>

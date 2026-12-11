@@ -15,9 +15,12 @@ import {
 } from 'lucide-react';
 import type { TimelineClip } from '../types/portfolio';
 import {
+  disableYoutubeCaptions,
   formatShortTime,
   getYoutubeModalEmbedUrl,
   getYoutubeWatchUrl,
+  initYoutubePlayerBridge,
+  sendYoutubeCommand,
 } from '../utils/youtube';
 
 interface VideoModalProps {
@@ -45,34 +48,23 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
 
   const sendCommand = useCallback(
     (func: string, args: unknown[] = []) => {
-      const win = iframeRef.current?.contentWindow;
-      if (!win) return;
-      win.postMessage(
-        JSON.stringify({
-          event: 'command',
-          func,
-          args,
-        }),
-        '*',
-      );
+      sendYoutubeCommand(iframeRef.current, func, args);
     },
     [],
   );
 
   const initYoutubeBridge = useCallback(() => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(
-      JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
-      '*',
-    );
-    sendCommand('addEventListener', ['onStateChange']);
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    initYoutubePlayerBridge(iframe, 202);
     sendCommand('setVolume', [volume]);
     if (isMuted) {
       sendCommand('mute');
     } else {
       sendCommand('unMute');
     }
+    window.setTimeout(() => disableYoutubeCaptions(iframeRef.current), 500);
+    window.setTimeout(() => disableYoutubeCaptions(iframeRef.current), 1500);
   }, [sendCommand, volume, isMuted]);
 
   const clearHideTimer = useCallback(() => {
@@ -138,15 +130,20 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
         return;
       }
 
+      const win = iframeRef.current?.contentWindow;
+      if (!win || event.source !== win) return;
+
       let data: {
         event?: string;
-        info?: {
-          currentTime?: number;
-          duration?: number;
-          playerState?: number;
-          volume?: number;
-          muted?: boolean;
-        };
+        info?:
+          | {
+              currentTime?: number;
+              duration?: number;
+              playerState?: number;
+              volume?: number;
+              muted?: boolean;
+            }
+          | number;
       };
 
       try {
@@ -156,11 +153,31 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
         return;
       }
 
+      if (data.event === 'onReady') {
+        disableYoutubeCaptions(iframeRef.current);
+        return;
+      }
+
+      if (typeof data.info === 'number') {
+        if (data.info === 1) {
+          setIsPlaying(true);
+          disableYoutubeCaptions(iframeRef.current);
+        } else if (data.info === 3) {
+          disableYoutubeCaptions(iframeRef.current);
+        } else if (data.info === 2 || data.info === 0) {
+          setIsPlaying(false);
+        }
+        return;
+      }
+
       if (
         (data.event === 'infoDelivery' || data.event === 'initialDelivery') &&
         data.info
       ) {
         const { info } = data;
+        if (data.event === 'initialDelivery') {
+          disableYoutubeCaptions(iframeRef.current);
+        }
         if (typeof info.duration === 'number' && info.duration > 0) {
           setDuration(info.duration);
         }
@@ -168,8 +185,12 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
           setCurrentTime(info.currentTime);
         }
         if (typeof info.playerState === 'number') {
-          if (info.playerState === 1) setIsPlaying(true);
-          if (info.playerState === 2 || info.playerState === 0) {
+          if (info.playerState === 1) {
+            setIsPlaying(true);
+            disableYoutubeCaptions(iframeRef.current);
+          } else if (info.playerState === 3) {
+            disableYoutubeCaptions(iframeRef.current);
+          } else if (info.playerState === 2 || info.playerState === 0) {
             setIsPlaying(false);
           }
         }
@@ -430,7 +451,11 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 onLoad={initYoutubeBridge}
-                className="pointer-events-none h-full w-full border-0"
+                className={`pointer-events-none absolute inset-x-0 w-full border-0 ${
+                  isVertical
+                    ? '-top-[90px] h-[calc(100%+180px)]'
+                    : '-top-[120px] h-[calc(100%+240px)]'
+                }`}
               />
 
               {/* Center Play / Pause / ±5s Overlay */}

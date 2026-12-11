@@ -89,6 +89,47 @@ export function getYoutubeModalEmbedUrl(
   return `https://www.youtube.com/embed/${encodeURIComponent(youtubeId)}?${params.toString()}`;
 }
 
+export function sendYoutubeCommand(
+  iframe: HTMLIFrameElement | null,
+  func: string,
+  args: unknown[] = [],
+): void {
+  const win = iframe?.contentWindow;
+  if (!win) return;
+  win.postMessage(
+    JSON.stringify({
+      event: 'command',
+      func,
+      args,
+    }),
+    '*',
+  );
+}
+
+/** Force-disables YouTube captions even if the viewer's YouTube preference enables them. */
+export function disableYoutubeCaptions(iframe: HTMLIFrameElement | null): void {
+  sendYoutubeCommand(iframe, 'unloadModule', ['captions']);
+  sendYoutubeCommand(iframe, 'unloadModule', ['cc']);
+  sendYoutubeCommand(iframe, 'setOption', ['captions', 'track', {}]);
+  sendYoutubeCommand(iframe, 'setOption', ['cc', 'track', {}]);
+}
+
+/** Subscribes to YouTube IFrame API events and immediately disables captions. */
+export function initYoutubePlayerBridge(
+  iframe: HTMLIFrameElement | null,
+  widgetId = 1,
+): void {
+  const win = iframe?.contentWindow;
+  if (!win) return;
+  win.postMessage(
+    JSON.stringify({ event: 'listening', id: widgetId, channel: 'widget' }),
+    '*',
+  );
+  sendYoutubeCommand(iframe, 'addEventListener', ['onReady']);
+  sendYoutubeCommand(iframe, 'addEventListener', ['onStateChange']);
+  disableYoutubeCaptions(iframe);
+}
+
 export function getYoutubeWatchUrl(
   youtubeId: string,
   aspect: VideoAspect,
