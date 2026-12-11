@@ -279,9 +279,8 @@ export function ProgramMonitor({
                   title={`${activeClip.title} muted preview`}
                   referrerPolicy="strict-origin-when-cross-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
                   onLoad={handleIframeLoad}
-                  className="absolute inset-0 h-full w-full border-0"
+                  className="absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0"
                 />
               )}
             </div>
@@ -303,9 +302,8 @@ export function ProgramMonitor({
                 title={`${activeClip.title} muted preview`}
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
                 onLoad={handleIframeLoad}
-                className="absolute inset-0 h-full w-full border-0"
+                className="absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0"
               />
             )}
           </div>

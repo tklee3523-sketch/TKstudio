@@ -152,9 +152,9 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
               </div>
             </div>
 
-            {/* Native YouTube Player */}
+            {/* Native YouTube Player: clip top/bottom chrome via vertical overscan, keep center controls interactive */}
             <div
-              className={`relative w-full bg-black ${
+              className={`relative w-full overflow-hidden bg-black ${
                 isVertical ? 'aspect-[9/16]' : 'aspect-video'
               }`}
             >
@@ -165,9 +165,8 @@ export function VideoModal({ clip, onClose }: VideoModalProps) {
                 title={clip.title}
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
                 onLoad={handleIframeLoad}
-                className="h-full w-full border-0"
+                className="absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0"
               />
             </div>
 

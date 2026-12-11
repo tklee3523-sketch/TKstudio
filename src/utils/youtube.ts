@@ -34,8 +34,8 @@ export function getYoutubePreviewEmbedUrl(youtubeId: string): string {
   const params = new URLSearchParams({
     autoplay: '1',
     mute: '1',
-    controls: '1',
-    fs: '1',
+    controls: '0',
+    fs: '0',
     rel: '0',
     modestbranding: '1',
     playsinline: '1',
@@ -60,8 +60,8 @@ export function getYoutubeModalEmbedUrl(
 ): string {
   const params = new URLSearchParams({
     autoplay: '1',
-    controls: '1',
-    fs: '1',
+    controls: '0',
+    fs: '0',
     rel: '0',
     modestbranding: '1',
     playsinline: '1',
