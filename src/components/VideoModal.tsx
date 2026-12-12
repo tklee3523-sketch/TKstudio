@@ -19,6 +19,7 @@ import {
   initYoutubePlayerBridge,
   sendYoutubeCommand,
 } from '../utils/youtube';
+import { ThumbnailImage } from './ThumbnailImage';
 
 interface VideoModalProps {
   clip: TimelineClip | null;
@@ -32,8 +33,9 @@ interface VideoModalProps {
 const COMMAND_SYNC_GUARD_MS = 350;
 const BRIDGE_HANDSHAKE_INTERVAL_MS = 250;
 const BRIDGE_HANDSHAKE_MAX_ATTEMPTS = 20;
-const IDLE_HIDE_MS = 3000;
-const INITIAL_FALLBACK_HIDE_MS = 3500;
+const IDLE_HIDE_MS = 2500;
+const IFRAME_REVEAL_DELAY_MS = 650;
+const RESUME_COVER_HOLD_MS = 1200;
 const RESTART_THRESHOLD_SEC = 3;
 
 export function VideoModal({
@@ -52,6 +54,10 @@ export function VideoModal({
   const handshakeTimerRef = useRef<number | null>(null);
 
   const hideOverlayTimerRef = useRef<number | null>(null);
+  const iframeRevealTimerRef = useRef<number | null>(null);
+  const nativeCoverUntilRef = useRef(0);
+  const lastYoutubeStateRef = useRef<number | null>(null);
+  const awaitingPlayConfirmRef = useRef(false);
   const hasStartedRef = useRef(false);
   const isHoveringControlsRef = useRef(false);
   const isKeyboardFocusRef = useRef(false);
@@ -64,9 +70,8 @@ export function VideoModal({
   const [duration, setDuration] = useState(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
-  const [isOverlayVisible, setIsOverlayVisible] = useState(true);
-  const [isTouchHiddenWhilePaused, setIsTouchHiddenWhilePaused] =
-    useState(false);
+  const [isOverlayVisible, setIsOverlayVisible] = useState(false);
+  const [isIframeVisible, setIsIframeVisible] = useState(false);
 
   const isPlayingRef = useRef(isPlaying);
   const isScrubbingRef = useRef(isScrubbing);
@@ -77,6 +82,13 @@ export function VideoModal({
   isScrubbingRef.current = isScrubbing;
   durationRef.current = duration;
   currentTimeRef.current = currentTime;
+
+  const isYoutubeHoldingNativeUi = useCallback(() => {
+    if (!isPlayingRef.current) return true;
+    if (awaitingPlayConfirmRef.current) return true;
+    if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) return true;
+    return false;
+  }, []);
 
   const stopHandshake = useCallback(() => {
     if (handshakeTimerRef.current !== null) {
@@ -92,9 +104,28 @@ export function VideoModal({
     }
   }, []);
 
+  const clearIframeRevealTimer = useCallback(() => {
+    if (iframeRevealTimerRef.current !== null) {
+      window.clearTimeout(iframeRevealTimerRef.current);
+      iframeRevealTimerRef.current = null;
+    }
+  }, []);
+
+  const getRemainingNativeCoverMs = useCallback(() => {
+    return Math.max(0, nativeCoverUntilRef.current - performance.now());
+  }, []);
+
+  const extendNativeCover = useCallback((holdMs = RESUME_COVER_HOLD_MS) => {
+    const target = performance.now() + holdMs;
+    if (target > nativeCoverUntilRef.current) {
+      nativeCoverUntilRef.current = target;
+    }
+  }, []);
+
   const scheduleHideOverlay = useCallback(
     (delayMs = IDLE_HIDE_MS) => {
       clearHideTimer();
+      const effectiveDelay = Math.max(delayMs, getRemainingNativeCoverMs());
       hideOverlayTimerRef.current = window.setTimeout(() => {
         if (
           isPlayingRef.current &&
@@ -102,16 +133,51 @@ export function VideoModal({
           !isHoveringControlsRef.current &&
           !isKeyboardFocusRef.current
         ) {
+          if (isYoutubeHoldingNativeUi()) {
+            scheduleHideOverlay(Math.max(500, getRemainingNativeCoverMs()));
+            return;
+          }
+          const remaining = getRemainingNativeCoverMs();
+          if (remaining > 0) {
+            scheduleHideOverlay(remaining);
+            return;
+          }
           setIsOverlayVisible(false);
         }
-      }, delayMs);
+      }, effectiveDelay);
     },
-    [clearHideTimer],
+    [clearHideTimer, getRemainingNativeCoverMs, isYoutubeHoldingNativeUi],
   );
+
+  const hideOverlayRespectingNativeCover = useCallback(() => {
+    if (
+      !isPlayingRef.current ||
+      isScrubbingRef.current ||
+      isHoveringControlsRef.current ||
+      isKeyboardFocusRef.current
+    ) {
+      return;
+    }
+    if (isYoutubeHoldingNativeUi()) {
+      scheduleHideOverlay(Math.max(500, getRemainingNativeCoverMs()));
+      return;
+    }
+    const remaining = getRemainingNativeCoverMs();
+    if (remaining > 0) {
+      scheduleHideOverlay(remaining);
+      return;
+    }
+    clearHideTimer();
+    setIsOverlayVisible(false);
+  }, [
+    clearHideTimer,
+    getRemainingNativeCoverMs,
+    isYoutubeHoldingNativeUi,
+    scheduleHideOverlay,
+  ]);
 
   const showOverlay = useCallback(
     (delayMs = IDLE_HIDE_MS) => {
-      setIsTouchHiddenWhilePaused(false);
       setIsOverlayVisible(true);
       if (
         !isPlayingRef.current ||
@@ -136,26 +202,30 @@ export function VideoModal({
     setDuration(0);
     setIsScrubbing(false);
     setScrubTime(null);
-    setIsTouchHiddenWhilePaused(false);
+    clearIframeRevealTimer();
+    setIsIframeVisible(false);
     hasStartedRef.current = false;
+    lastYoutubeStateRef.current = null;
+    awaitingPlayConfirmRef.current = false;
     lastInfoTimeAtRef.current = 0;
     bridgeConnectedRef.current = false;
     isHoveringControlsRef.current = false;
     isKeyboardFocusRef.current = false;
+    nativeCoverUntilRef.current = 0;
+    clearHideTimer();
+    setIsOverlayVisible(false);
     stopHandshake();
-    setIsOverlayVisible(true);
-    scheduleHideOverlay(INITIAL_FALLBACK_HIDE_MS);
     return () => {
+      clearIframeRevealTimer();
       clearHideTimer();
       stopHandshake();
     };
-  }, [clip?.id, clip, stopHandshake, clearHideTimer, scheduleHideOverlay]);
+  }, [clip?.id, clip, stopHandshake, clearHideTimer, clearIframeRevealTimer]);
 
   // Persist overlay when paused or scrubbing; auto-hide after idle when playing
   useEffect(() => {
     if (!isPlaying || isScrubbing) {
       clearHideTimer();
-      setIsTouchHiddenWhilePaused(false);
       setIsOverlayVisible(true);
     } else if (
       isOverlayVisible &&
@@ -206,20 +276,43 @@ export function VideoModal({
     const iframe = iframeRef.current;
     if (!iframe) return;
     lastCommandAtRef.current = performance.now();
+    // If browser blocked initial unmuted autoplay, clicking Play/Pause retries playback under user gesture
+    if (
+      isPlayingRef.current &&
+      !hasStartedRef.current &&
+      lastYoutubeStateRef.current !== 1
+    ) {
+      awaitingPlayConfirmRef.current = true;
+      extendNativeCover(RESUME_COVER_HOLD_MS);
+      sendYoutubeCommand(iframe, 'playVideo');
+      showOverlay(RESUME_COVER_HOLD_MS);
+      return;
+    }
     if (isPlayingRef.current) {
+      awaitingPlayConfirmRef.current = false;
+      clearIframeRevealTimer();
+      isPlayingRef.current = false;
       setIsPlaying(false);
       sendYoutubeCommand(iframe, 'pauseVideo');
-    } else {
-      const dur = durationRef.current;
-      if (dur > 0 && currentTimeRef.current >= dur - 0.35) {
-        setCurrentTime(0);
-        sendYoutubeCommand(iframe, 'seekTo', [0, true]);
-      }
-      setIsPlaying(true);
-      sendYoutubeCommand(iframe, 'playVideo');
+      clearHideTimer();
+      setIsOverlayVisible(true);
+      return;
     }
-    showOverlay();
-  }, [showOverlay]);
+
+    const dur = durationRef.current;
+    if (dur > 0 && currentTimeRef.current >= dur - 0.35) {
+      setCurrentTime(0);
+      sendYoutubeCommand(iframe, 'seekTo', [0, true]);
+    }
+    if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) {
+      awaitingPlayConfirmRef.current = true;
+    }
+    extendNativeCover(RESUME_COVER_HOLD_MS);
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+    sendYoutubeCommand(iframe, 'playVideo');
+    showOverlay(RESUME_COVER_HOLD_MS);
+  }, [clearHideTimer, clearIframeRevealTimer, extendNativeCover, showOverlay]);
 
   const handleToggleMute = useCallback(() => {
     const iframe = iframeRef.current;
@@ -239,13 +332,14 @@ export function VideoModal({
         dur > 0 ? Math.min(Math.max(0, targetSec), dur) : Math.max(0, targetSec);
       setCurrentTime(clamped);
       lastInfoTimeAtRef.current = performance.now();
+      extendNativeCover(RESUME_COVER_HOLD_MS);
       sendYoutubeCommand(iframeRef.current, 'seekTo', [
         clamped,
         allowSeekAhead,
       ]);
-      showOverlay();
+      showOverlay(IDLE_HIDE_MS);
     },
-    [showOverlay],
+    [extendNativeCover, showOverlay],
   );
 
   const modalRestartThreshold =
@@ -264,19 +358,20 @@ export function VideoModal({
 
     if (currentTimeRef.current >= threshold) {
       lastCommandAtRef.current = performance.now();
+      extendNativeCover(RESUME_COVER_HOLD_MS);
       setCurrentTime(0);
       lastInfoTimeAtRef.current = performance.now();
       sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
       sendYoutubeCommand(iframeRef.current, 'playVideo');
       setIsPlaying(true);
-      showOverlay();
+      showOverlay(IDLE_HIDE_MS);
       return;
     }
 
     if (canGoPrevClip) {
       onPrevClip();
     }
-  }, [canGoPrevClip, onPrevClip, showOverlay]);
+  }, [canGoPrevClip, extendNativeCover, onPrevClip, showOverlay]);
 
   const handleNextAction = useCallback(() => {
     if (!canNextClip) return;
@@ -371,23 +466,64 @@ export function VideoModal({
       }
 
       if (typeof state === 'number') {
+        const prevYoutubeState = lastYoutubeStateRef.current;
+        lastYoutubeStateRef.current = state;
+
         const withinCommandGuard =
           performance.now() - lastCommandAtRef.current < COMMAND_SYNC_GUARD_MS;
 
         if (state === 1) {
-          const isFirstPlay = !hasStartedRef.current;
+          const isInitialStart = !hasStartedRef.current;
+          const resumedFromPause =
+            hasStartedRef.current &&
+            (prevYoutubeState === 2 || awaitingPlayConfirmRef.current);
+          awaitingPlayConfirmRef.current = false;
           hasStartedRef.current = true;
-          if (isFirstPlay) {
-            showOverlay(IDLE_HIDE_MS);
+
+          if (isInitialStart) {
+            // Hold clean thumbnail briefly while YouTube's initial fade-in settles, then reveal playing iframe
+            clearIframeRevealTimer();
+            iframeRevealTimerRef.current = window.setTimeout(() => {
+              if (isPlayingRef.current && lastYoutubeStateRef.current === 1) {
+                setIsIframeVisible(true);
+              }
+            }, IFRAME_REVEAL_DELAY_MS);
+          } else {
+            clearIframeRevealTimer();
+            setIsIframeVisible(true);
+            if (resumedFromPause) {
+              nativeCoverUntilRef.current =
+                performance.now() + RESUME_COVER_HOLD_MS;
+              if (
+                !isScrubbingRef.current &&
+                !isHoveringControlsRef.current &&
+                !isKeyboardFocusRef.current
+              ) {
+                scheduleHideOverlay(RESUME_COVER_HOLD_MS);
+              }
+            }
           }
+
           if (!withinCommandGuard) {
             setIsPlaying(true);
           }
+        } else if (state === 3 || state === -1 || state === 5) {
+          if (!hasStartedRef.current) {
+            clearIframeRevealTimer();
+            setIsIframeVisible(false);
+          }
         } else if (state === 2) {
+          clearIframeRevealTimer();
+          clearHideTimer();
+          setIsOverlayVisible(true);
           if (!withinCommandGuard) {
             setIsPlaying(false);
           }
         } else if (state === 0) {
+          awaitingPlayConfirmRef.current = false;
+          clearIframeRevealTimer();
+          clearHideTimer();
+          setIsOverlayVisible(true);
           setIsPlaying(false);
           if (durationRef.current > 0) {
             setCurrentTime(durationRef.current);
@@ -398,7 +534,13 @@ export function VideoModal({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [clip, showOverlay, stopHandshake]);
+  }, [
+    clip,
+    clearHideTimer,
+    clearIframeRevealTimer,
+    scheduleHideOverlay,
+    stopHandshake,
+  ]);
 
   const getTimeFromPointerX = useCallback((clientX: number): number => {
     const bar = progressBarRef.current;
@@ -498,10 +640,7 @@ export function VideoModal({
   const displayTime = scrubTime ?? currentTime;
   const progressPercent =
     duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
-  const overlayShown =
-    (!isPlaying && !isTouchHiddenWhilePaused) ||
-    isScrubbing ||
-    isOverlayVisible;
+  const overlayShown = !isPlaying || isScrubbing || isOverlayVisible;
   const prevTitle = isPrevRestart
     ? '처음부터 다시 재생 (J)'
     : '이전 클립 (J)';
@@ -575,7 +714,6 @@ export function VideoModal({
                   event.target instanceof HTMLElement &&
                   event.target.matches(':focus-visible');
                 isKeyboardFocusRef.current = isKeyboard;
-                setIsTouchHiddenWhilePaused(false);
                 setIsOverlayVisible(true);
                 if (
                   isKeyboard ||
@@ -597,17 +735,17 @@ export function VideoModal({
                   return;
                 }
                 isKeyboardFocusRef.current = false;
-                clearHideTimer();
                 if (
+                  !isPointerInsideRef.current &&
+                  !isHoveringControlsRef.current
+                ) {
+                  hideOverlayRespectingNativeCover();
+                } else if (
                   isPlayingRef.current &&
                   !isScrubbingRef.current &&
                   !isHoveringControlsRef.current
                 ) {
-                  if (!isPointerInsideRef.current) {
-                    setIsOverlayVisible(false);
-                  } else {
-                    scheduleHideOverlay(IDLE_HIDE_MS);
-                  }
+                  scheduleHideOverlay(IDLE_HIDE_MS);
                 }
               }}
               onKeyDown={(event) => {
@@ -625,7 +763,6 @@ export function VideoModal({
                   event.key === 'ArrowRight'
                 ) {
                   isKeyboardFocusRef.current = true;
-                  setIsTouchHiddenWhilePaused(false);
                   setIsOverlayVisible(true);
                   clearHideTimer();
                 }
@@ -648,14 +785,7 @@ export function VideoModal({
                 if (event.pointerType !== 'touch') {
                   isPointerInsideRef.current = false;
                   isHoveringControlsRef.current = false;
-                  clearHideTimer();
-                  if (
-                    isPlayingRef.current &&
-                    !isScrubbingRef.current &&
-                    !isKeyboardFocusRef.current
-                  ) {
-                    setIsOverlayVisible(false);
-                  }
+                  hideOverlayRespectingNativeCover();
                 }
               }}
               onPointerDown={(event) => {
@@ -665,14 +795,12 @@ export function VideoModal({
               onClick={() => {
                 if (lastPointerTypeRef.current === 'touch') {
                   if (!isPlayingRef.current) {
-                    setIsTouchHiddenWhilePaused((prev) => !prev);
                     return;
                   }
                   if (!isOverlayVisible) {
                     showOverlay(IDLE_HIDE_MS);
                   } else {
-                    clearHideTimer();
-                    setIsOverlayVisible(false);
+                    hideOverlayRespectingNativeCover();
                   }
                   return;
                 }
@@ -682,6 +810,13 @@ export function VideoModal({
                 isPlaying && !overlayShown ? 'cursor-none' : 'cursor-pointer'
               } ${isVertical ? 'aspect-[9/16]' : 'aspect-video'}`}
             >
+              <ThumbnailImage
+                youtubeId={clip.youtubeId}
+                localThumbnail={clip.localThumbnail}
+                alt={clip.title}
+                loading="eager"
+                className="h-full w-full object-cover"
+              />
               <iframe
                 ref={iframeRef}
                 key={clip.id}
@@ -690,14 +825,16 @@ export function VideoModal({
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 onLoad={handleIframeLoad}
-                className="pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0"
+                className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
+                  isIframeVisible ? 'opacity-100' : 'opacity-0'
+                }`}
               />
 
-              {/* Custom Center Controller Overlay — opaque center button fully covers YouTube's native play button */}
+              {/* Custom Center Controller Overlay — no full-screen dim; solid center button covers native icon */}
               <div
-                className={`absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-200 ${
-                  !isPlaying ? 'bg-black/45' : 'bg-black/25'
-                } ${overlayShown ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-200 ${
+                  overlayShown ? 'opacity-100' : 'opacity-0'
+                }`}
               >
                 <div
                   onPointerEnter={(event) => {
@@ -718,7 +855,9 @@ export function VideoModal({
                       }
                     }
                   }}
-                  className="flex items-center gap-4 sm:gap-5"
+                  className={`flex items-center gap-3.5 sm:gap-4 ${
+                    overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
+                  }`}
                 >
                   <button
                     type="button"
@@ -730,7 +869,7 @@ export function VideoModal({
                     }}
                     aria-label={isPrevRestart ? '처음부터 다시 재생' : '이전 클립'}
                     title={prevTitle}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
                   >
                     <SkipBack className="h-4 w-4 fill-current" />
                   </button>
@@ -744,12 +883,12 @@ export function VideoModal({
                     aria-label={isPlaying ? '일시정지' : '재생'}
                     aria-pressed={isPlaying}
                     title={isPlaying ? '일시정지 (Space / K)' : '재생 (Space / K)'}
-                    className="flex h-[72px] w-[72px] items-center justify-center rounded-full border border-white/25 bg-[#0C0C0F] text-white shadow-2xl transition-all hover:scale-105 hover:border-white/45 hover:bg-[#16161B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
+                    className="flex h-16 w-16 items-center justify-center rounded-full border border-white/25 bg-[#0C0C0F] text-white shadow-2xl transition-all hover:scale-105 hover:border-white/45 hover:bg-[#16161B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
                   >
                     {isPlaying ? (
-                      <Pause className="h-7 w-7 fill-current" />
+                      <Pause className="h-6 w-6 fill-current" />
                     ) : (
-                      <Play className="ml-1 h-7 w-7 fill-current" />
+                      <Play className="ml-0.5 h-6 w-6 fill-current" />
                     )}
                   </button>
 
@@ -762,7 +901,7 @@ export function VideoModal({
                     }}
                     aria-label="다음 클립"
                     title="다음 클립 (L)"
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
                   >
                     <SkipForward className="h-4 w-4 fill-current" />
                   </button>

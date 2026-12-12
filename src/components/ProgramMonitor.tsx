@@ -36,8 +36,9 @@ interface ProgramMonitorProps {
 const EXTERNAL_SYNC_GUARD_MS = 350;
 const BRIDGE_HANDSHAKE_INTERVAL_MS = 250;
 const BRIDGE_HANDSHAKE_MAX_ATTEMPTS = 20;
-const IDLE_HIDE_MS = 3000;
-const INITIAL_FALLBACK_HIDE_MS = 3500;
+const IDLE_HIDE_MS = 2500;
+const IFRAME_REVEAL_DELAY_MS = 650;
+const RESUME_COVER_HOLD_MS = 1200;
 
 export function ProgramMonitor({
   activeClip,
@@ -63,16 +64,27 @@ export function ProgramMonitor({
   const handshakeTimerRef = useRef<number | null>(null);
 
   const hideOverlayTimerRef = useRef<number | null>(null);
+  const iframeRevealTimerRef = useRef<number | null>(null);
+  const nativeCoverUntilRef = useRef(0);
+  const lastYoutubeStateRef = useRef<number | null>(null);
+  const awaitingPlayConfirmRef = useRef(false);
+  const prevIsPlayingRef = useRef(isPlaying);
   const isKeyboardFocusRef = useRef(false);
   const isHoveringControlsRef = useRef(false);
   const isPointerInsideRef = useRef(false);
   const lastPointerTypeRef = useRef<string>('mouse');
 
-  const [isOverlayVisible, setIsOverlayVisible] = useState(true);
-  const [isTouchHiddenWhilePaused, setIsTouchHiddenWhilePaused] =
-    useState(false);
+  const [isOverlayVisible, setIsOverlayVisible] = useState(!isPlaying);
+  const [isIframeVisible, setIsIframeVisible] = useState(false);
 
   isPlayingRef.current = isPlaying;
+
+  const isYoutubeHoldingNativeUi = useCallback(() => {
+    if (!isPlayingRef.current) return true;
+    if (awaitingPlayConfirmRef.current) return true;
+    if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) return true;
+    return false;
+  }, []);
 
   const stopHandshake = useCallback(() => {
     if (handshakeTimerRef.current !== null) {
@@ -88,25 +100,78 @@ export function ProgramMonitor({
     }
   }, []);
 
+  const clearIframeRevealTimer = useCallback(() => {
+    if (iframeRevealTimerRef.current !== null) {
+      window.clearTimeout(iframeRevealTimerRef.current);
+      iframeRevealTimerRef.current = null;
+    }
+  }, []);
+
+  const getRemainingNativeCoverMs = useCallback(() => {
+    return Math.max(0, nativeCoverUntilRef.current - performance.now());
+  }, []);
+
+  const extendNativeCover = useCallback((holdMs = RESUME_COVER_HOLD_MS) => {
+    const target = performance.now() + holdMs;
+    if (target > nativeCoverUntilRef.current) {
+      nativeCoverUntilRef.current = target;
+    }
+  }, []);
+
   const scheduleHideOverlay = useCallback(
     (delayMs = IDLE_HIDE_MS) => {
       clearHideTimer();
+      const effectiveDelay = Math.max(delayMs, getRemainingNativeCoverMs());
       hideOverlayTimerRef.current = window.setTimeout(() => {
         if (
           isPlayingRef.current &&
           !isKeyboardFocusRef.current &&
           !isHoveringControlsRef.current
         ) {
+          if (isYoutubeHoldingNativeUi()) {
+            scheduleHideOverlay(Math.max(500, getRemainingNativeCoverMs()));
+            return;
+          }
+          const remaining = getRemainingNativeCoverMs();
+          if (remaining > 0) {
+            scheduleHideOverlay(remaining);
+            return;
+          }
           setIsOverlayVisible(false);
         }
-      }, delayMs);
+      }, effectiveDelay);
     },
-    [clearHideTimer],
+    [clearHideTimer, getRemainingNativeCoverMs, isYoutubeHoldingNativeUi],
   );
+
+  const hideOverlayRespectingNativeCover = useCallback(() => {
+    if (
+      !isPlayingRef.current ||
+      isKeyboardFocusRef.current ||
+      isHoveringControlsRef.current
+    ) {
+      return;
+    }
+    if (isYoutubeHoldingNativeUi()) {
+      scheduleHideOverlay(Math.max(500, getRemainingNativeCoverMs()));
+      return;
+    }
+    const remaining = getRemainingNativeCoverMs();
+    if (remaining > 0) {
+      scheduleHideOverlay(remaining);
+      return;
+    }
+    clearHideTimer();
+    setIsOverlayVisible(false);
+  }, [
+    clearHideTimer,
+    getRemainingNativeCoverMs,
+    isYoutubeHoldingNativeUi,
+    scheduleHideOverlay,
+  ]);
 
   const showOverlay = useCallback(
     (delayMs = IDLE_HIDE_MS) => {
-      setIsTouchHiddenWhilePaused(false);
       setIsOverlayVisible(true);
       if (
         !isPlayingRef.current ||
@@ -121,27 +186,66 @@ export function ProgramMonitor({
     [clearHideTimer, scheduleHideOverlay],
   );
 
-  // Persist overlay when paused; auto-hide after idle when playback resumes
+  // Persist overlay when paused; hold briefly through native YouTube fade-out when resuming
   useEffect(() => {
+    const resumed = !prevIsPlayingRef.current && isPlaying;
+    prevIsPlayingRef.current = isPlaying;
+
     if (!isPlaying) {
+      awaitingPlayConfirmRef.current = false;
+      clearIframeRevealTimer();
       clearHideTimer();
-      setIsTouchHiddenWhilePaused(false);
       setIsOverlayVisible(true);
-    } else if (
+      return;
+    }
+
+    if (resumed) {
+      if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) {
+        awaitingPlayConfirmRef.current = true;
+        extendNativeCover(RESUME_COVER_HOLD_MS);
+        setIsOverlayVisible(true);
+        if (!isKeyboardFocusRef.current && !isHoveringControlsRef.current) {
+          scheduleHideOverlay(RESUME_COVER_HOLD_MS);
+        }
+      } else if (
+        !isKeyboardFocusRef.current &&
+        !isHoveringControlsRef.current &&
+        !isPointerInsideRef.current
+      ) {
+        setIsOverlayVisible(false);
+      } else if (
+        isOverlayVisible &&
+        !isKeyboardFocusRef.current &&
+        !isHoveringControlsRef.current
+      ) {
+        scheduleHideOverlay(IDLE_HIDE_MS);
+      }
+      return;
+    }
+
+    if (
       isOverlayVisible &&
       !isKeyboardFocusRef.current &&
       !isHoveringControlsRef.current
     ) {
       scheduleHideOverlay(IDLE_HIDE_MS);
     }
-  }, [isPlaying, isOverlayVisible, clearHideTimer, scheduleHideOverlay]);
+  }, [
+    isPlaying,
+    isOverlayVisible,
+    clearHideTimer,
+    clearIframeRevealTimer,
+    extendNativeCover,
+    scheduleHideOverlay,
+  ]);
 
   useEffect(() => {
     return () => {
       clearHideTimer();
+      clearIframeRevealTimer();
       stopHandshake();
     };
-  }, [clearHideTimer, stopHandshake]);
+  }, [clearHideTimer, clearIframeRevealTimer, stopHandshake]);
 
   // Debounce YouTube iframe mounting slightly so rapid timeline clicks/scrubbing stay smooth.
   const [debouncedClipId, setDebouncedClipId] = useState<string | null>(
@@ -150,40 +254,68 @@ export function ProgramMonitor({
 
   useEffect(() => {
     hasStartedRef.current = false;
+    lastYoutubeStateRef.current = null;
+    awaitingPlayConfirmRef.current = false;
     lastSyncedFromYoutubeRef.current = null;
     bridgeConnectedRef.current = false;
+    nativeCoverUntilRef.current = 0;
+    clearIframeRevealTimer();
+    setIsIframeVisible(false);
+    clearHideTimer();
+    if (
+      !isPlayingRef.current ||
+      isPointerInsideRef.current ||
+      isKeyboardFocusRef.current
+    ) {
+      setIsOverlayVisible(true);
+    } else {
+      setIsOverlayVisible(false);
+    }
     stopHandshake();
     if (!activeClip) {
       setDebouncedClipId(null);
       return;
     }
-    // Show controls immediately on initial load / clip switch (native YouTube timing)
-    showOverlay(INITIAL_FALLBACK_HIDE_MS);
     const timer = window.setTimeout(() => {
       setDebouncedClipId(activeClip.id);
     }, 150);
     return () => {
       window.clearTimeout(timer);
+      clearIframeRevealTimer();
       stopHandshake();
     };
-  }, [activeClip?.id, stopHandshake, showOverlay]);
+  }, [activeClip?.id, clearHideTimer, clearIframeRevealTimer, stopHandshake]);
 
-  const syncYoutubePlayback = useCallback((playing: boolean) => {
-    lastCommandAtRef.current = performance.now();
-    sendYoutubeCommand(
-      iframeRef.current,
-      playing ? 'playVideo' : 'pauseVideo',
-    );
-  }, []);
+  const syncYoutubePlayback = useCallback(
+    (playing: boolean) => {
+      lastCommandAtRef.current = performance.now();
+      if (playing) {
+        if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) {
+          awaitingPlayConfirmRef.current = true;
+          extendNativeCover(RESUME_COVER_HOLD_MS);
+        }
+      } else {
+        awaitingPlayConfirmRef.current = false;
+      }
+      sendYoutubeCommand(
+        iframeRef.current,
+        playing ? 'playVideo' : 'pauseVideo',
+      );
+    },
+    [extendNativeCover],
+  );
 
   // Restart current YouTube preview to 0:00 when Prev triggers current-clip restart
   useEffect(() => {
     if (restartSignal === 0) return;
     lastCommandAtRef.current = performance.now();
+    extendNativeCover(RESUME_COVER_HOLD_MS);
     sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
     sendYoutubeCommand(iframeRef.current, 'playVideo');
-    showOverlay(IDLE_HIDE_MS);
-  }, [restartSignal, showOverlay]);
+    if (isPointerInsideRef.current || isKeyboardFocusRef.current) {
+      showOverlay(IDLE_HIDE_MS);
+    }
+  }, [restartSignal, extendNativeCover, showOverlay]);
 
   const handleIframeLoad = useCallback(() => {
     const iframe = iframeRef.current;
@@ -263,21 +395,54 @@ export function ProgramMonitor({
 
       if (typeof state !== 'number') return;
 
+      const prevYoutubeState = lastYoutubeStateRef.current;
+      lastYoutubeStateRef.current = state;
+
       const withinCommandGuard =
         performance.now() - lastCommandAtRef.current < EXTERNAL_SYNC_GUARD_MS;
 
       if (state === 1) {
-        const isFirstPlay = !hasStartedRef.current;
+        const isInitialStart = !hasStartedRef.current;
+        const resumedFromPause =
+          hasStartedRef.current &&
+          (prevYoutubeState === 2 || awaitingPlayConfirmRef.current);
+        awaitingPlayConfirmRef.current = false;
         hasStartedRef.current = true;
         disableYoutubeCaptions(iframeRef.current);
-        if (isFirstPlay) {
-          showOverlay(IDLE_HIDE_MS);
+
+        if (isInitialStart) {
+          // Hold clean thumbnail briefly while YouTube's initial fade-in settles, then reveal playing iframe
+          clearIframeRevealTimer();
+          iframeRevealTimerRef.current = window.setTimeout(() => {
+            if (isPlayingRef.current && lastYoutubeStateRef.current === 1) {
+              setIsIframeVisible(true);
+            }
+          }, IFRAME_REVEAL_DELAY_MS);
+        } else {
+          clearIframeRevealTimer();
+          setIsIframeVisible(true);
+          if (resumedFromPause) {
+            nativeCoverUntilRef.current =
+              performance.now() + RESUME_COVER_HOLD_MS;
+            if (!isKeyboardFocusRef.current && !isHoveringControlsRef.current) {
+              scheduleHideOverlay(RESUME_COVER_HOLD_MS);
+            }
+          }
         }
+
         if (!withinCommandGuard && !isPlayingRef.current) {
           lastSyncedFromYoutubeRef.current = true;
           onSetPlaying(true);
         }
+      } else if (state === 3 || state === -1 || state === 5) {
+        if (!hasStartedRef.current) {
+          clearIframeRevealTimer();
+          setIsIframeVisible(false);
+        }
       } else if (state === 2) {
+        clearIframeRevealTimer();
+        clearHideTimer();
+        setIsOverlayVisible(true);
         if (
           !withinCommandGuard &&
           hasStartedRef.current &&
@@ -296,7 +461,15 @@ export function ProgramMonitor({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [debouncedClipId, onSetPlaying, showOverlay, stopHandshake, syncYoutubePlayback]);
+  }, [
+    clearHideTimer,
+    clearIframeRevealTimer,
+    debouncedClipId,
+    onSetPlaying,
+    scheduleHideOverlay,
+    stopHandshake,
+    syncYoutubePlayback,
+  ]);
 
   // Push app-initiated play/pause changes (overlay, Space/K, transport deck, timeline) to YouTube
   useEffect(() => {
@@ -342,8 +515,7 @@ export function ProgramMonitor({
         100,
     ),
   );
-  const overlayShown =
-    (!isPlaying && !isTouchHiddenWhilePaused) || isOverlayVisible;
+  const overlayShown = !isPlaying || isOverlayVisible;
   const prevTitle = isPrevRestart
     ? '처음부터 다시 재생 (J)'
     : '이전 클립 (J)';
@@ -401,7 +573,6 @@ export function ProgramMonitor({
             event.target instanceof HTMLElement &&
             event.target.matches(':focus-visible');
           isKeyboardFocusRef.current = isKeyboard;
-          setIsTouchHiddenWhilePaused(false);
           setIsOverlayVisible(true);
           if (
             isKeyboard ||
@@ -418,13 +589,8 @@ export function ProgramMonitor({
             return;
           }
           isKeyboardFocusRef.current = false;
-          clearHideTimer();
-          if (
-            isPlayingRef.current &&
-            !isPointerInsideRef.current &&
-            !isHoveringControlsRef.current
-          ) {
-            setIsOverlayVisible(false);
+          if (!isPointerInsideRef.current && !isHoveringControlsRef.current) {
+            hideOverlayRespectingNativeCover();
           } else if (isPlayingRef.current && !isHoveringControlsRef.current) {
             scheduleHideOverlay(IDLE_HIDE_MS);
           }
@@ -432,8 +598,7 @@ export function ProgramMonitor({
         onKeyDown={(event) => {
           if (event.key === 'Escape' && isPlayingRef.current) {
             isKeyboardFocusRef.current = false;
-            clearHideTimer();
-            setIsOverlayVisible(false);
+            hideOverlayRespectingNativeCover();
             (document.activeElement as HTMLElement | null)?.blur();
             return;
           }
@@ -452,7 +617,6 @@ export function ProgramMonitor({
             event.key === 'ArrowRight'
           ) {
             isKeyboardFocusRef.current = true;
-            setIsTouchHiddenWhilePaused(false);
             setIsOverlayVisible(true);
             clearHideTimer();
           }
@@ -475,10 +639,7 @@ export function ProgramMonitor({
           if (event.pointerType !== 'touch') {
             isPointerInsideRef.current = false;
             isHoveringControlsRef.current = false;
-            clearHideTimer();
-            if (isPlayingRef.current && !isKeyboardFocusRef.current) {
-              setIsOverlayVisible(false);
-            }
+            hideOverlayRespectingNativeCover();
           }
         }}
         onPointerDown={(event) => {
@@ -488,14 +649,12 @@ export function ProgramMonitor({
         onClick={() => {
           if (lastPointerTypeRef.current === 'touch') {
             if (!isPlayingRef.current) {
-              setIsTouchHiddenWhilePaused((prev) => !prev);
               return;
             }
             if (!isOverlayVisible) {
               showOverlay(IDLE_HIDE_MS);
             } else {
-              clearHideTimer();
-              setIsOverlayVisible(false);
+              hideOverlayRespectingNativeCover();
             }
             return;
           }
@@ -536,7 +695,9 @@ export function ProgramMonitor({
                   referrerPolicy="strict-origin-when-cross-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   onLoad={handleIframeLoad}
-                  className="pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0"
+                  className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
+                    isIframeVisible ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
               )}
             </div>
@@ -559,17 +720,19 @@ export function ProgramMonitor({
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 onLoad={handleIframeLoad}
-                className="pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0"
+                className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
+                  isIframeVisible ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             )}
           </div>
         )}
 
-        {/* Custom Center Controller Overlay — opaque center button fully covers YouTube's native play button */}
+        {/* Custom Center Controller Overlay — no full-screen dim; solid center button covers native icon */}
         <div
-          className={`absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-200 ${
-            !isPlaying ? 'bg-black/45' : 'bg-black/30'
-          } ${overlayShown ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-200 ${
+            overlayShown ? 'opacity-100' : 'opacity-0'
+          }`}
         >
           <div
             onPointerEnter={(event) => {
@@ -586,7 +749,9 @@ export function ProgramMonitor({
                 }
               }
             }}
-            className="flex items-center gap-4 sm:gap-5"
+            className={`flex items-center gap-3.5 sm:gap-4 ${
+              overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
           >
             <button
               type="button"
@@ -599,7 +764,7 @@ export function ProgramMonitor({
               }}
               aria-label={isPrevRestart ? '처음부터 다시 재생' : '이전 클립'}
               title={prevTitle}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
             >
               <SkipBack className="h-4 w-4 fill-current" />
             </button>
@@ -614,12 +779,12 @@ export function ProgramMonitor({
               aria-label={isPlaying ? '일시정지' : '재생'}
               aria-pressed={isPlaying}
               title={isPlaying ? '일시정지 (Space / K)' : '재생 (Space / K)'}
-              className="flex h-[72px] w-[72px] items-center justify-center rounded-full border border-white/25 bg-[#0C0C0F] text-white shadow-2xl transition-all hover:scale-105 hover:border-white/45 hover:bg-[#16161B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
+              className="flex h-16 w-16 items-center justify-center rounded-full border border-white/25 bg-[#0C0C0F] text-white shadow-2xl transition-all hover:scale-105 hover:border-white/45 hover:bg-[#16161B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
             >
               {isPlaying ? (
-                <Pause className="h-7 w-7 fill-current" />
+                <Pause className="h-6 w-6 fill-current" />
               ) : (
-                <Play className="ml-1 h-7 w-7 fill-current" />
+                <Play className="ml-0.5 h-6 w-6 fill-current" />
               )}
             </button>
 
@@ -634,7 +799,7 @@ export function ProgramMonitor({
               }}
               aria-label="다음 클립"
               title="다음 클립 (L)"
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
             >
               <SkipForward className="h-4 w-4 fill-current" />
             </button>
