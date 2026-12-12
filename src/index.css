@@ -28,14 +28,54 @@
 
 /* Responsive Studio Workspace:
    - Wide desktop (>= 1024px) OR mobile landscape (>= 640px & landscape):
-     Selected Works docks on the right side as a sticky side bin panel.
-   - Portrait mobile or narrow desktop:
-     Selected Works stacks cleanly below the timeline. */
+     Selected Works docks on the right side and aligns its top/bottom edges
+     exactly to the Program Monitor + Timeline column.
+   - Standard landscape viewports (16:9, 16:10, 4:3 with height >= 600px):
+     Viewport-fitted layout with zero vertical scroll; Program Monitor scales
+     cleanly inside remaining height while keeping 16:9 framing.
+   - Shorter viewports (height < 600px) or portrait:
+     Reverts to natural aspect-video height with vertical scrolling. */
+:root {
+  --studio-track-h: 3.5rem;
+}
+
+.studio-shell {
+  display: flex;
+  min-height: 100dvh;
+  flex-direction: column;
+}
+
+.studio-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
 .studio-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
   align-items: start;
+}
+
+.studio-main-col {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.studio-monitor-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.studio-monitor-stage {
+  aspect-ratio: 16 / 9;
+}
+
+.studio-bin-slot {
+  min-width: 0;
 }
 
 .studio-bin-list {
@@ -46,16 +86,27 @@
   .studio-workspace {
     grid-template-columns: minmax(0, 1fr) 310px;
     gap: 1.25rem;
+    align-items: stretch;
+  }
+
+  .studio-bin-slot {
+    position: relative;
+    min-height: 0;
   }
 
   .studio-bin {
-    position: sticky;
-    top: 5.25rem;
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .studio-bin-list {
-    max-height: calc(100vh - 11.5rem);
+    flex: 1 1 0%;
+    min-height: 0;
+    max-height: none;
     overflow-y: auto;
+    overflow-x: hidden;
   }
 }
 
@@ -63,6 +114,64 @@
   .studio-workspace {
     grid-template-columns: minmax(0, 1fr) 360px;
     gap: 1.5rem;
+  }
+}
+
+/* No vertical scroll on standard landscape viewports (16:9, 16:10, 4:3);
+   scroll automatically resumes when viewport height drops below 600px. */
+@media (min-width: 768px) and (orientation: landscape) and (min-height: 600px) {
+  .studio-shell {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .studio-main {
+    min-height: 0;
+    padding-top: 4.5rem;
+    padding-bottom: 1rem;
+  }
+
+  .studio-workspace {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 100%;
+  }
+
+  .studio-main-col {
+    min-height: 0;
+    max-height: 100%;
+    gap: 0.75rem;
+  }
+
+  .studio-monitor-card {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .studio-monitor-stage {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .studio-footer-inner {
+    padding-top: 0.875rem;
+    padding-bottom: 0.875rem;
+  }
+}
+
+@media (min-width: 768px) and (orientation: landscape) and (min-height: 600px) and (max-height: 860px) {
+  :root {
+    --studio-track-h: 2.625rem;
+  }
+
+  .studio-main {
+    padding-top: 4.25rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .studio-footer-inner {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
   }
 }
 

@@ -50,7 +50,7 @@ export function SelectedWorksPanel({
       aria-label="Selected Works"
       className="studio-bin overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
     >
-      <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5 sm:px-4">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-3.5 py-2.5 sm:px-4">
         <div className="flex items-center gap-2">
           <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-200">
             SELECTED WORKS
@@ -77,39 +77,40 @@ export function SelectedWorksPanel({
       </div>
 
       <LayoutGroup>
-        <div className="studio-bin-list studio-scroll divide-y divide-white/6">
-          <AnimatePresence mode="popLayout" initial={false}>
-            {clips.map((clip, index) => {
-              const isActive = clip.id === activeClipId;
-              return (
-                <motion.div
-                  key={clip.id}
-                  layout
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.97 }}
-                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                  onClick={() => onSelectClip(clip)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      onSelectClip(clip);
-                    }
-                  }}
-                  className={`group relative flex cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors sm:px-4 ${
-                    isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
-                  }`}
-                >
-                  {/* Active left accent bar */}
-                  {isActive && (
-                    <motion.span
-                      layoutId="active-bin-bar"
-                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                      className="absolute inset-y-0 left-0 w-0.5 bg-[#E5484D]"
-                    />
-                  )}
+        <div className="studio-bin-list studio-scroll">
+          <div className="relative overflow-hidden divide-y divide-white/6">
+            <AnimatePresence mode="popLayout" initial={false}>
+              {clips.map((clip, index) => {
+                const isActive = clip.id === activeClipId;
+                return (
+                  <motion.div
+                    key={clip.id}
+                    layout
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.97 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    onClick={() => onSelectClip(clip)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onSelectClip(clip);
+                      }
+                    }}
+                    className={`group relative flex cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors sm:px-4 ${
+                      isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
+                    }`}
+                  >
+                    {/* Active left accent bar */}
+                    {isActive && (
+                      <motion.span
+                        layoutId="active-bin-bar"
+                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        className="absolute inset-y-0 left-0 w-0.5 bg-[#E5484D]"
+                      />
+                    )}
 
                   {/* Compact Thumbnail */}
                   <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded-md border border-white/10 bg-zinc-900">
@@ -252,6 +253,7 @@ export function SelectedWorksPanel({
               No projects in this track.
             </div>
           )}
+          </div>
         </div>
       </LayoutGroup>
     </aside>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LocateFixed } from 'lucide-react';
 import { TRACKS } from '../data/portfolio';
 import type { PortfolioCategory, TimelineClip } from '../types/portfolio';
 import { formatShortTime } from '../utils/youtube';
@@ -36,6 +37,7 @@ export function Timeline({
   onSeek,
   onOpenModal,
 }: TimelineProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubPointerType, setScrubPointerType] = useState<string>('mouse');
@@ -47,6 +49,29 @@ export function Timeline({
     activeCategory === 'all'
       ? clips
       : clips.filter((c) => c.category === activeCategory);
+
+  // Give each clip a readable minimum width and scroll horizontally when clips exceed viewport
+  const pxPerSec = 22;
+  const minTimelineWidthPx = Math.max(0, Math.round(totalDuration * pxPerSec));
+
+  // Manual jump to the currently playing playhead position
+  const handleScrollToPlayhead = useCallback(() => {
+    const scroller = scrollContainerRef.current;
+    const canvas = lanesRef.current;
+    if (!scroller || !canvas || totalDuration <= 0) return;
+
+    const canvasWidth = canvas.offsetWidth;
+    if (canvasWidth <= scroller.clientWidth + 1) return;
+
+    const playheadX =
+      Math.min(1, Math.max(0, currentTime / totalDuration)) * canvasWidth;
+    const maxScrollLeft = Math.max(0, canvasWidth - scroller.clientWidth);
+    const targetLeft = Math.min(
+      maxScrollLeft,
+      Math.max(0, playheadX - scroller.clientWidth / 2),
+    );
+    scroller.scrollTo({ left: targetLeft, behavior: 'smooth' });
+  }, [currentTime, totalDuration]);
 
   const getTimeFromClientX = useCallback(
     (clientX: number): { timeSec: number; percent: number } => {
@@ -157,8 +182,9 @@ export function Timeline({
     Math.max(0, (currentTime / Math.max(0.001, totalDuration)) * 100),
   );
 
-  // Ruler ticks every 6 seconds (or balanced intervals)
-  const tickCount = Math.max(4, Math.min(8, Math.round(totalDuration / 6)));
+  // Ruler ticks spaced cleanly across the full scrollable timeline
+  const tickIntervalSec = totalDuration > 64 ? 8 : 6;
+  const tickCount = Math.max(4, Math.round(totalDuration / tickIntervalSec));
   const ticks = Array.from({ length: tickCount + 1 }, (_, i) => {
     const sec = (totalDuration / tickCount) * i;
     return { sec, percent: (i / tickCount) * 100 };
@@ -232,7 +258,7 @@ export function Timeline({
   return (
     <section
       aria-label="Multi-track NLE Timeline"
-      className="select-none overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
+      className="shrink-0 select-none overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
     >
       {/* Timeline Header Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
@@ -256,10 +282,22 @@ export function Timeline({
             </>
           )}
         </div>
-        <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-500">
-          24 FPS · {enabledClips.length}
-          {activeCategory !== 'all' ? `/${clips.length}` : ''} CLIPS
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={handleScrollToPlayhead}
+            aria-label="플레이 중인 위치로 스크롤"
+            title="플레이 중인 위치로 스크롤"
+            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#18181B] px-2 py-0.5 font-mono text-[10px] text-zinc-300 transition-colors hover:border-white/25 hover:text-white active:scale-95"
+          >
+            <LocateFixed className="h-3 w-3 text-[#E5484D]" />
+            <span>현재 위치</span>
+          </button>
+          <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+            24 FPS · {enabledClips.length}
+            {activeCategory !== 'all' ? `/${clips.length}` : ''} CLIPS
+          </span>
+        </div>
       </div>
 
       {/* Main Grid: Left Track Labels + Right Interactive Lanes */}
@@ -304,7 +342,7 @@ export function Timeline({
                     ? `Click again to return to All (${track.label})`
                     : `Activate ${track.label} track`
                 }
-                className={`relative flex h-14 w-full items-center gap-2 border-b border-white/6 px-2.5 text-left transition-all last:border-b-0 sm:px-3 ${
+                className={`relative flex h-[var(--studio-track-h)] w-full items-center gap-2 border-b border-white/6 px-2.5 text-left transition-all last:border-b-0 sm:px-3 ${
                   isSelectedTrack
                     ? 'bg-white/[0.08] text-white'
                     : isTrackDisabled
@@ -344,14 +382,22 @@ export function Timeline({
           })}
         </div>
 
-        {/* Right Interactive Timeline Lanes (Ruler + Tracks + Playhead + Skimmer) */}
+        {/* Right Interactive Timeline Lanes (Horizontally Scrollable Ruler + Tracks + Playhead + Skimmer) */}
         <div
-          ref={lanesRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerLeave={handlePointerLeave}
-          className="relative cursor-pointer touch-none overflow-hidden bg-[#0A0A0D]"
+          ref={scrollContainerRef}
+          className="studio-scroll overflow-x-auto overflow-y-hidden bg-[#0A0A0D]"
         >
+          <div
+            ref={lanesRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerLeave={handlePointerLeave}
+            style={{
+              width: minTimelineWidthPx > 0 ? `${minTimelineWidthPx}px` : '100%',
+              minWidth: '100%',
+            }}
+            className="relative cursor-pointer touch-pan-x overflow-hidden bg-[#0A0A0D]"
+          >
           {/* Timecode Ruler */}
           <div className="relative h-7 border-b border-white/10 bg-[#0E0E11]">
             {ticks.map((tick, idx) => (
@@ -397,7 +443,7 @@ export function Timeline({
               return (
                 <div
                   key={track.id}
-                  className={`relative h-14 border-b border-white/6 transition-opacity last:border-b-0 ${
+                  className={`relative h-[var(--studio-track-h)] border-b border-white/6 transition-opacity last:border-b-0 ${
                     isTrackDisabled ? 'bg-[#070709]/80' : ''
                   }`}
                 >
@@ -550,6 +596,7 @@ export function Timeline({
             <div className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 rounded-b-sm bg-[#E5484D] shadow" />
             {/* Playhead vertical line */}
             <div className="absolute inset-y-0 w-[1.5px] -translate-x-1/2 bg-[#E5484D]" />
+          </div>
           </div>
         </div>
       </div>

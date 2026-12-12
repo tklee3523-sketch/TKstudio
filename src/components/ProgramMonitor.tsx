@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Maximize2,
+  FastForward,
+  Maximize,
+  Minimize,
   Pause,
   Play,
+  Rewind,
   SkipBack,
   SkipForward,
+  Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { TimelineClip } from '../types/portfolio';
@@ -39,6 +43,10 @@ const BRIDGE_HANDSHAKE_MAX_ATTEMPTS = 20;
 const IDLE_HIDE_MS = 2500;
 const IFRAME_REVEAL_DELAY_MS = 650;
 const RESUME_COVER_HOLD_MS = 1200;
+const DOUBLE_TAP_WINDOW_MS = 280;
+const DOUBLE_TAP_SEEK_SEC = 5;
+const SEEK_FEEDBACK_MS = 750;
+const SHOW_PLAYER_NAV_OVERLAY = false;
 
 export function ProgramMonitor({
   activeClip,
@@ -55,16 +63,26 @@ export function ProgramMonitor({
   onNextClip,
   onOpenModal,
 }: ProgramMonitorProps) {
+  const playerStageRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const bgIframeRef = useRef<HTMLIFrameElement | null>(null);
   const isPlayingRef = useRef(isPlaying);
   const hasStartedRef = useRef(false);
   const lastCommandAtRef = useRef(0);
   const lastSyncedFromYoutubeRef = useRef<boolean | null>(null);
   const bridgeConnectedRef = useRef(false);
   const handshakeTimerRef = useRef<number | null>(null);
+  const youtubeTimeRef = useRef(0);
+  const youtubeDurationRef = useRef(0);
+  const lastYoutubeInfoAtRef = useRef(0);
 
   const hideOverlayTimerRef = useRef<number | null>(null);
   const iframeRevealTimerRef = useRef<number | null>(null);
+  const singleClickTimerRef = useRef<number | null>(null);
+  const seekFeedbackTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ side: 'left' | 'right'; at: number } | null>(
+    null,
+  );
   const nativeCoverUntilRef = useRef(0);
   const lastYoutubeStateRef = useRef<number | null>(null);
   const awaitingPlayConfirmRef = useRef(false);
@@ -76,6 +94,12 @@ export function ProgramMonitor({
 
   const [isOverlayVisible, setIsOverlayVisible] = useState(!isPlaying);
   const [isIframeVisible, setIsIframeVisible] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [seekFeedback, setSeekFeedback] = useState<{
+    side: 'left' | 'right';
+    totalSec: number;
+    key: number;
+  } | null>(null);
 
   isPlayingRef.current = isPlaying;
 
@@ -105,6 +129,63 @@ export function ProgramMonitor({
       window.clearTimeout(iframeRevealTimerRef.current);
       iframeRevealTimerRef.current = null;
     }
+  }, []);
+
+  const clearSingleClickTimer = useCallback(() => {
+    if (singleClickTimerRef.current !== null) {
+      window.clearTimeout(singleClickTimerRef.current);
+      singleClickTimerRef.current = null;
+    }
+  }, []);
+
+  const clearSeekFeedbackTimer = useCallback(() => {
+    if (seekFeedbackTimerRef.current !== null) {
+      window.clearTimeout(seekFeedbackTimerRef.current);
+      seekFeedbackTimerRef.current = null;
+    }
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    const stage = playerStageRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
+
+    if (activeFs) {
+      if (doc.exitFullscreen) {
+        void doc.exitFullscreen().catch(() => {});
+      } else if (doc.webkitExitFullscreen) {
+        void doc.webkitExitFullscreen();
+      }
+      return;
+    }
+
+    if (stage?.requestFullscreen) {
+      void stage.requestFullscreen().catch(() => {});
+    } else if (stage?.webkitRequestFullscreen) {
+      void stage.webkitRequestFullscreen();
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
+      setIsFullscreen(Boolean(activeFs && activeFs === playerStageRef.current));
+    };
+
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
   }, []);
 
   const getRemainingNativeCoverMs = useCallback(() => {
@@ -243,9 +324,17 @@ export function ProgramMonitor({
     return () => {
       clearHideTimer();
       clearIframeRevealTimer();
+      clearSingleClickTimer();
+      clearSeekFeedbackTimer();
       stopHandshake();
     };
-  }, [clearHideTimer, clearIframeRevealTimer, stopHandshake]);
+  }, [
+    clearHideTimer,
+    clearIframeRevealTimer,
+    clearSingleClickTimer,
+    clearSeekFeedbackTimer,
+    stopHandshake,
+  ]);
 
   // Debounce YouTube iframe mounting slightly so rapid timeline clicks/scrubbing stay smooth.
   const [debouncedClipId, setDebouncedClipId] = useState<string | null>(
@@ -258,7 +347,14 @@ export function ProgramMonitor({
     awaitingPlayConfirmRef.current = false;
     lastSyncedFromYoutubeRef.current = null;
     bridgeConnectedRef.current = false;
+    youtubeTimeRef.current = 0;
+    youtubeDurationRef.current = 0;
+    lastYoutubeInfoAtRef.current = 0;
+    lastTapRef.current = null;
     nativeCoverUntilRef.current = 0;
+    clearSingleClickTimer();
+    clearSeekFeedbackTimer();
+    setSeekFeedback(null);
     clearIframeRevealTimer();
     setIsIframeVisible(false);
     clearHideTimer();
@@ -301,6 +397,10 @@ export function ProgramMonitor({
         iframeRef.current,
         playing ? 'playVideo' : 'pauseVideo',
       );
+      sendYoutubeCommand(
+        bgIframeRef.current,
+        playing ? 'playVideo' : 'pauseVideo',
+      );
     },
     [extendNativeCover],
   );
@@ -309,13 +409,66 @@ export function ProgramMonitor({
   useEffect(() => {
     if (restartSignal === 0) return;
     lastCommandAtRef.current = performance.now();
+    youtubeTimeRef.current = 0;
+    lastYoutubeInfoAtRef.current = performance.now();
     extendNativeCover(RESUME_COVER_HOLD_MS);
     sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
     sendYoutubeCommand(iframeRef.current, 'playVideo');
+    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
+    sendYoutubeCommand(bgIframeRef.current, 'playVideo');
     if (isPointerInsideRef.current || isKeyboardFocusRef.current) {
       showOverlay(IDLE_HIDE_MS);
     }
   }, [restartSignal, extendNativeCover, showOverlay]);
+
+  const seekBySeconds = useCallback(
+    (deltaSec: number) => {
+      const now = performance.now();
+      const elapsed =
+        isPlayingRef.current && lastYoutubeInfoAtRef.current > 0
+          ? (now - lastYoutubeInfoAtRef.current) / 1000
+          : 0;
+      const baseSec = youtubeTimeRef.current + elapsed;
+      const dur = youtubeDurationRef.current;
+      const target =
+        dur > 0
+          ? Math.min(Math.max(0, baseSec + deltaSec), dur)
+          : Math.max(0, baseSec + deltaSec);
+
+      youtubeTimeRef.current = target;
+      lastYoutubeInfoAtRef.current = now;
+      lastCommandAtRef.current = now;
+      sendYoutubeCommand(iframeRef.current, 'seekTo', [target, true]);
+      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [target, true]);
+
+      const side: 'left' | 'right' = deltaSec < 0 ? 'left' : 'right';
+      setSeekFeedback((prev) => ({
+        side,
+        totalSec:
+          prev && prev.side === side
+            ? prev.totalSec + Math.abs(deltaSec)
+            : Math.abs(deltaSec),
+        key: Date.now(),
+      }));
+      clearSeekFeedbackTimer();
+      seekFeedbackTimerRef.current = window.setTimeout(() => {
+        setSeekFeedback(null);
+      }, SEEK_FEEDBACK_MS);
+    },
+    [clearSeekFeedbackTimer],
+  );
+
+  const handleBgIframeLoad = useCallback(() => {
+    const bgIframe = bgIframeRef.current;
+    if (!bgIframe) return;
+    if (!isPlayingRef.current) {
+      sendYoutubeCommand(bgIframe, 'pauseVideo');
+    } else if (youtubeTimeRef.current > 0.25) {
+      sendYoutubeCommand(bgIframe, 'seekTo', [youtubeTimeRef.current, true]);
+    }
+    window.setTimeout(() => disableYoutubeCaptions(bgIframeRef.current), 500);
+    window.setTimeout(() => disableYoutubeCaptions(bgIframeRef.current), 1500);
+  }, []);
 
   const handleIframeLoad = useCallback(() => {
     const iframe = iframeRef.current;
@@ -364,7 +517,13 @@ export function ProgramMonitor({
 
       let data: {
         event?: string;
-        info?: { playerState?: number } | number;
+        info?:
+          | {
+              playerState?: number;
+              currentTime?: number;
+              duration?: number;
+            }
+          | number;
       };
       try {
         data =
@@ -378,12 +537,20 @@ export function ProgramMonitor({
         stopHandshake();
       }
 
+      const infoObj =
+        typeof data.info === 'object' && data.info ? data.info : null;
+      if (infoObj) {
+        if (typeof infoObj.duration === 'number' && infoObj.duration > 0) {
+          youtubeDurationRef.current = infoObj.duration;
+        }
+        if (typeof infoObj.currentTime === 'number') {
+          youtubeTimeRef.current = infoObj.currentTime;
+          lastYoutubeInfoAtRef.current = performance.now();
+        }
+      }
+
       const state =
-        typeof data.info === 'number'
-          ? data.info
-          : typeof data.info === 'object' && data.info
-            ? data.info.playerState
-            : undefined;
+        typeof data.info === 'number' ? data.info : infoObj?.playerState;
 
       if (
         data.event === 'onReady' ||
@@ -454,6 +621,7 @@ export function ProgramMonitor({
       } else if (state === 0) {
         if (isPlayingRef.current) {
           sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
+          sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
           syncYoutubePlayback(true);
         }
       }
@@ -523,10 +691,10 @@ export function ProgramMonitor({
   return (
     <section
       aria-label="Program Monitor"
-      className="overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
+      className="studio-monitor-card overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
     >
       {/* Top Broadcast Status Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
         <div className="flex items-center gap-2.5">
           <span className="flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-200">
             <span
@@ -546,25 +714,16 @@ export function ProgramMonitor({
         </div>
 
         <div className="flex items-center gap-2.5">
-          <span className="hidden items-center gap-1 font-mono text-[10px] text-zinc-400 sm:inline-flex">
+          <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
             <VolumeX className="h-3 w-3 text-[#E5484D]" />
             <span>MUTED PREVIEW</span>
           </span>
-
-          <button
-            type="button"
-            onClick={() => onOpenModal(activeClip)}
-            aria-label={`Open ${activeClip.title} with sound`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/6 px-2.5 py-1 font-mono text-[10px] font-medium text-zinc-100 transition-colors hover:border-white/35 hover:bg-white/12"
-          >
-            <Maximize2 className="h-3 w-3 text-[#E5484D]" />
-            <span>Watch with Sound</span>
-          </button>
         </div>
       </div>
 
       {/* Main Viewport: Custom Controller Overlay covering native YouTube center control */}
       <div
+        ref={playerStageRef}
         role="region"
         aria-label={`${activeClip.title} 플레이어`}
         tabIndex={0}
@@ -611,6 +770,12 @@ export function ProgramMonitor({
             showOverlay(IDLE_HIDE_MS);
             return;
           }
+          if (event.key.toLowerCase() === 'f') {
+            event.preventDefault();
+            handleToggleFullscreen();
+            showOverlay(IDLE_HIDE_MS);
+            return;
+          }
           if (
             event.key === 'Tab' ||
             event.key === 'ArrowLeft' ||
@@ -646,35 +811,91 @@ export function ProgramMonitor({
           lastPointerTypeRef.current = event.pointerType;
           isKeyboardFocusRef.current = false;
         }}
-        onClick={() => {
-          if (lastPointerTypeRef.current === 'touch') {
-            if (!isPlayingRef.current) {
+        onClick={(event) => {
+          const runSingleClick = () => {
+            if (lastPointerTypeRef.current === 'touch') {
+              if (!isPlayingRef.current) {
+                onTogglePlay();
+                showOverlay(IDLE_HIDE_MS);
+                return;
+              }
+              if (!isOverlayVisible) {
+                showOverlay(IDLE_HIDE_MS);
+              } else {
+                hideOverlayRespectingNativeCover();
+              }
               return;
             }
-            if (!isOverlayVisible) {
-              showOverlay(IDLE_HIDE_MS);
-            } else {
-              hideOverlayRespectingNativeCover();
-            }
+            onTogglePlay();
+            showOverlay(IDLE_HIDE_MS);
+          };
+
+          const rect = event.currentTarget.getBoundingClientRect();
+          const ratio =
+            rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
+          const side: 'left' | 'right' | 'center' =
+            ratio <= 0.32 ? 'left' : ratio >= 0.68 ? 'right' : 'center';
+
+          if (side === 'center') {
+            clearSingleClickTimer();
+            lastTapRef.current = null;
+            runSingleClick();
             return;
           }
-          onTogglePlay();
-          showOverlay(IDLE_HIDE_MS);
+
+          const now = performance.now();
+          if (
+            lastTapRef.current &&
+            lastTapRef.current.side === side &&
+            now - lastTapRef.current.at <= DOUBLE_TAP_WINDOW_MS
+          ) {
+            clearSingleClickTimer();
+            lastTapRef.current = { side, at: now };
+            seekBySeconds(
+              side === 'left' ? -DOUBLE_TAP_SEEK_SEC : DOUBLE_TAP_SEEK_SEC,
+            );
+            return;
+          }
+
+          lastTapRef.current = { side, at: now };
+          clearSingleClickTimer();
+          singleClickTimerRef.current = window.setTimeout(() => {
+            singleClickTimerRef.current = null;
+            runSingleClick();
+          }, DOUBLE_TAP_WINDOW_MS);
         }}
-        className={`relative aspect-video w-full select-none overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
-          isPlaying && !overlayShown ? 'cursor-none' : 'cursor-pointer'
-        }`}
+        className={`relative w-full select-none overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
+          isFullscreen ? 'h-full' : 'studio-monitor-stage'
+        } ${isPlaying && !overlayShown ? 'cursor-none' : 'cursor-pointer'}`}
       >
         {isVertical ? (
-          <div className="relative flex h-full w-full items-center justify-center bg-[#060608]">
-            {/* Subtle blurred ambient backdrop */}
-            <div className="pointer-events-none absolute inset-0 opacity-20 blur-2xl">
+          <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#060608]">
+            {/* Blurred ambient video backdrop for 9:16 vertical clips */}
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
               <ThumbnailImage
                 youtubeId={activeClip.youtubeId}
                 localThumbnail={activeClip.localThumbnail}
                 alt=""
                 loading="eager"
+                className="h-full w-full scale-110 object-cover opacity-55 blur-2xl brightness-[0.6]"
               />
+              {showIframe && (
+                <iframe
+                  ref={bgIframeRef}
+                  key={`${activeClip.id}-preview-v-bg`}
+                  src={getYoutubePreviewEmbedUrl(activeClip.youtubeId)}
+                  title=""
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  onLoad={handleBgIframeLoad}
+                  className={`pointer-events-none absolute left-1/2 top-1/2 aspect-[9/16] w-full -translate-x-1/2 -translate-y-1/2 scale-110 border-0 blur-2xl brightness-[0.65] transition-opacity duration-300 ${
+                    isIframeVisible ? 'opacity-80' : 'opacity-0'
+                  }`}
+                />
+              )}
+              <div className="absolute inset-0 bg-black/25" />
             </div>
 
             {/* Crisp 9:16 vertical stage */}
@@ -703,38 +924,49 @@ export function ProgramMonitor({
             </div>
           </div>
         ) : (
-          <div className="relative h-full w-full overflow-hidden">
-            <ThumbnailImage
-              youtubeId={activeClip.youtubeId}
-              localThumbnail={activeClip.localThumbnail}
-              alt={activeClip.title}
-              loading="eager"
-              className="h-full w-full object-cover"
-            />
-            {showIframe && (
-              <iframe
-                ref={iframeRef}
-                key={`${activeClip.id}-preview-h`}
-                src={getYoutubePreviewEmbedUrl(activeClip.youtubeId)}
-                title={`${activeClip.title} muted preview`}
-                referrerPolicy="strict-origin-when-cross-origin"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                onLoad={handleIframeLoad}
-                className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
-                  isIframeVisible ? 'opacity-100' : 'opacity-0'
-                }`}
+          <div className="absolute inset-0 flex items-center justify-center bg-black [container-type:size]">
+            <div
+              className="relative overflow-hidden"
+              style={{
+                width: 'min(100cqw, calc(100cqh * 16 / 9))',
+                height: 'min(100cqh, calc(100cqw * 9 / 16))',
+              }}
+            >
+              <ThumbnailImage
+                youtubeId={activeClip.youtubeId}
+                localThumbnail={activeClip.localThumbnail}
+                alt={activeClip.title}
+                loading="eager"
+                className="h-full w-full object-cover"
               />
-            )}
+              {showIframe && (
+                <iframe
+                  ref={iframeRef}
+                  key={`${activeClip.id}-preview-h`}
+                  src={getYoutubePreviewEmbedUrl(activeClip.youtubeId)}
+                  title={`${activeClip.title} muted preview`}
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  onLoad={handleIframeLoad}
+                  className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
+                    isIframeVisible ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              )}
+            </div>
           </div>
         )}
 
-        {/* Custom Center Controller Overlay — no full-screen dim; solid center button covers native icon */}
+        {/* Custom Prev/Next Overlay (temporarily hidden) */}
+        {SHOW_PLAYER_NAV_OVERLAY && (
         <div
-          className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-200 ${
+          className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-between px-4 transition-opacity duration-200 sm:px-6 ${
             overlayShown ? 'opacity-100' : 'opacity-0'
           }`}
         >
-          <div
+          <button
+            type="button"
+            disabled={!canPrevClip}
             onPointerEnter={(event) => {
               if (event.pointerType !== 'touch') {
                 isHoveringControlsRef.current = true;
@@ -749,61 +981,153 @@ export function ProgramMonitor({
                 }
               }
             }}
-            className={`flex items-center gap-3.5 sm:gap-4 ${
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!canPrevClip) return;
+              onPrevClip();
+              showOverlay();
+            }}
+            aria-label={isPrevRestart ? '처음부터 다시 재생' : '이전 클립'}
+            title={prevTitle}
+            className={`relative flex h-12 w-12 items-center justify-center rounded-[28px] bg-black/30 text-white backdrop-blur-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 after:pointer-events-none after:absolute after:inset-1 after:rounded-[28px] after:bg-transparent after:transition-colors after:duration-200 after:ease-[cubic-bezier(0.05,0,0,1)] after:content-[''] hover:after:bg-white/10 active:after:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:after:bg-transparent disabled:active:after:bg-transparent ${
               overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
             }`}
           >
-            <button
-              type="button"
-              disabled={!canPrevClip}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (!canPrevClip) return;
-                onPrevClip();
-                showOverlay();
-              }}
-              aria-label={isPrevRestart ? '처음부터 다시 재생' : '이전 클립'}
-              title={prevTitle}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
+            <svg
+              viewBox="0 0 24 24"
+              className="relative z-10 h-6 w-6 fill-current drop-shadow-[0_0_1px_rgba(0,0,0,0.8)]"
+              aria-hidden="true"
             >
-              <SkipBack className="h-4 w-4 fill-current" />
-            </button>
+              <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
+            </svg>
+          </button>
 
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onTogglePlay();
-                showOverlay();
-              }}
-              aria-label={isPlaying ? '일시정지' : '재생'}
-              aria-pressed={isPlaying}
-              title={isPlaying ? '일시정지 (Space / K)' : '재생 (Space / K)'}
-              className="flex h-16 w-16 items-center justify-center rounded-full border border-white/25 bg-[#0C0C0F] text-white shadow-2xl transition-all hover:scale-105 hover:border-white/45 hover:bg-[#16161B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
+          <button
+            type="button"
+            disabled={!canNextClip}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== 'touch') {
+                isHoveringControlsRef.current = true;
+                clearHideTimer();
+              }
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType !== 'touch') {
+                isHoveringControlsRef.current = false;
+                if (isPlayingRef.current && !isKeyboardFocusRef.current) {
+                  scheduleHideOverlay(IDLE_HIDE_MS);
+                }
+              }
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!canNextClip) return;
+              onNextClip();
+              showOverlay();
+            }}
+            aria-label="다음 클립"
+            title="다음 클립 (L)"
+            className={`relative flex h-12 w-12 items-center justify-center rounded-[28px] bg-black/30 text-white backdrop-blur-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 after:pointer-events-none after:absolute after:inset-1 after:rounded-[28px] after:bg-transparent after:transition-colors after:duration-200 after:ease-[cubic-bezier(0.05,0,0,1)] after:content-[''] hover:after:bg-white/10 active:after:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:after:bg-transparent disabled:active:after:bg-transparent ${
+              overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="relative z-10 h-6 w-6 fill-current drop-shadow-[0_0_1px_rgba(0,0,0,0.8)]"
+              aria-hidden="true"
             >
-              {isPlaying ? (
-                <Pause className="h-6 w-6 fill-current" />
+              <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+            </svg>
+          </button>
+        </div>
+        )}
+
+        {/* Double-tap / double-click ±10s seek visual feedback */}
+        {seekFeedback && (
+          <div
+            key={seekFeedback.key}
+            className={`pointer-events-none absolute inset-y-0 z-20 flex w-[34%] items-center justify-center bg-white/10 backdrop-blur-[2px] ${
+              seekFeedback.side === 'left'
+                ? 'left-0 rounded-r-full'
+                : 'right-0 rounded-l-full'
+            }`}
+          >
+            <div className="flex flex-col items-center gap-1 rounded-full bg-black/55 px-4 py-2.5 text-white shadow-lg backdrop-blur-md">
+              {seekFeedback.side === 'left' ? (
+                <Rewind className="h-5 w-5 fill-current" />
               ) : (
-                <Play className="ml-0.5 h-6 w-6 fill-current" />
+                <FastForward className="h-5 w-5 fill-current" />
               )}
-            </button>
-
-            <button
-              type="button"
-              disabled={!canNextClip}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (!canNextClip) return;
-                onNextClip();
-                showOverlay();
-              }}
-              aria-label="다음 클립"
-              title="다음 클립 (L)"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#0C0C0F]/90 text-zinc-100 shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white/40 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100 disabled:hover:border-white/20 disabled:hover:bg-[#0C0C0F]/90"
-            >
-              <SkipForward className="h-4 w-4 fill-current" />
-            </button>
+              <span className="font-mono text-xs font-semibold tabular-nums">
+                {seekFeedback.side === 'left' ? '-' : '+'}
+                {seekFeedback.totalSec}초
+              </span>
+            </div>
           </div>
+        )}
+
+        {/* Bottom-right Controls: Standalone Sound Player + Fullscreen */}
+        <div
+          onPointerEnter={(event) => {
+            if (event.pointerType !== 'touch') {
+              isHoveringControlsRef.current = true;
+              clearHideTimer();
+            }
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== 'touch') {
+              isHoveringControlsRef.current = false;
+              if (isPlayingRef.current && !isKeyboardFocusRef.current) {
+                scheduleHideOverlay(IDLE_HIDE_MS);
+              }
+            }
+          }}
+          className={`absolute right-3 bottom-3 z-30 flex items-center gap-1.5 transition-opacity duration-200 ${
+            overlayShown
+              ? 'pointer-events-auto opacity-100'
+              : 'pointer-events-none opacity-0'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              const doc = document as Document & {
+                webkitFullscreenElement?: Element | null;
+                webkitExitFullscreen?: () => Promise<void> | void;
+              };
+              if (doc.fullscreenElement && doc.exitFullscreen) {
+                void doc.exitFullscreen().catch(() => {});
+              } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+                void doc.webkitExitFullscreen();
+              }
+              onOpenModal(activeClip);
+            }}
+            aria-label={`Open ${activeClip.title} with sound`}
+            title="단독 플레이어로 보기"
+            className="flex h-9 items-center gap-1.5 rounded-full bg-black/45 px-3 font-mono text-[10px] font-medium text-white backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
+          >
+            <Volume2 className="h-3.5 w-3.5 text-[#E5484D]" />
+            <span>Watch with Sound</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              handleToggleFullscreen();
+              showOverlay(IDLE_HIDE_MS);
+            }}
+            aria-label={isFullscreen ? '전체화면 종료' : '전체화면'}
+            title={isFullscreen ? '전체화면 종료' : '전체화면'}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
+          >
+            {isFullscreen ? (
+              <Minimize className="h-4 w-4" />
+            ) : (
+              <Maximize className="h-4 w-4" />
+            )}
+          </button>
         </div>
 
         {/* Bottom thin clip progress bar */}
@@ -816,7 +1140,7 @@ export function ProgramMonitor({
       </div>
 
       {/* Metadata, SMPTE Timecode & NLE Transport Deck */}
-      <div className="flex flex-col gap-3 border-t border-white/10 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+      <div className="flex shrink-0 flex-col gap-2.5 border-t border-white/10 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
             <span className="text-zinc-200">{activeClip.role}</span>

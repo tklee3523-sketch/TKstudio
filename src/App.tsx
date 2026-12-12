@@ -350,15 +350,16 @@ export function App() {
         return;
       }
 
-      if (event.code === 'Space') {
-        if (target?.tagName === 'BUTTON' || target?.getAttribute('role') === 'slider') {
-          return;
-        }
+      if (event.code === 'Space' || event.key === ' ') {
         event.preventDefault();
-        setIsPlaying((prev) => !prev);
+        if (!event.repeat) {
+          setIsPlaying((prev) => !prev);
+        }
       } else if (event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setIsPlaying((prev) => !prev);
+        if (!event.repeat) {
+          setIsPlaying((prev) => !prev);
+        }
       } else if (event.key.toLowerCase() === 'j') {
         event.preventDefault();
         handleShuttle(-1);
@@ -368,21 +369,24 @@ export function App() {
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [modalClip, adminModal, handleShuttle]);
 
   return (
-    <div id="top" className="min-h-screen bg-[#09090B] text-zinc-100">
+    <div
+      id="top"
+      className="studio-shell bg-[#09090B] text-zinc-100"
+    >
       <Header
         activeCategory={activeCategory}
         onSelectCategory={handleSelectCategory}
         totalCount={activeClips.length}
       />
 
-      <main className="mx-auto max-w-[1600px] px-3 pb-14 pt-32 sm:px-5 md:pt-20">
+      <main className="studio-main mx-auto w-full max-w-[1600px] px-3 pb-10 pt-32 sm:px-5 md:pt-20">
         {/* Compact Positioning Strip — Work-First */}
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5">
           <p className="text-xs text-zinc-400 sm:text-sm">
             <span className="font-medium text-zinc-200">
               Digital Content Creator &amp; Motion Designer
@@ -392,9 +396,6 @@ export function App() {
               기획력을 바탕으로 대중에게 다가갈 수 있는 영상을 만듭니다.
             </span>
           </p>
-          <span className="hidden font-mono text-[10px] uppercase tracking-wider text-zinc-500 lg:inline">
-            Shortcuts: J / K / L · Space
-          </span>
         </div>
 
         {/* Local Admin Mode Bar (visible only when toggled on) */}
@@ -464,7 +465,7 @@ export function App() {
             Left = Program Monitor + 4-Track Timeline
             Right (Wide Desktop & Mobile Landscape) / Bottom (Portrait & Narrow) = Selected Works */}
         <div className="studio-workspace">
-          <div className="min-w-0 space-y-4">
+          <div className="studio-main-col">
             <ProgramMonitor
               activeClip={activeClip}
               currentTime={currentTime}
@@ -494,22 +495,26 @@ export function App() {
             />
           </div>
 
-          <SelectedWorksPanel
-            clips={activeClips}
-            activeClipId={activeClip?.id ?? null}
-            isAdmin={isAdmin}
-            onSelectClip={handleSelectClip}
-            onOpenModal={handleOpenModal}
-            onAddProject={() => setAdminModal({ type: 'add' })}
-            onEditProject={(clip) => setAdminModal({ type: 'edit', item: clip })}
-            onDeleteProject={handleDeleteProject}
-          />
+          <div className="studio-bin-slot">
+            <SelectedWorksPanel
+              clips={activeClips}
+              activeClipId={activeClip?.id ?? null}
+              isAdmin={isAdmin}
+              onSelectClip={handleSelectClip}
+              onOpenModal={handleOpenModal}
+              onAddProject={() => setAdminModal({ type: 'add' })}
+              onEditProject={(clip) =>
+                setAdminModal({ type: 'edit', item: clip })
+              }
+              onDeleteProject={handleDeleteProject}
+            />
+          </div>
         </div>
       </main>
 
       {/* Minimal Footer — Channels, Copyright, and subtle Local Admin toggle */}
-      <footer className="border-t border-white/8 bg-[#09090B]">
-        <div className="mx-auto flex max-w-[1600px] flex-col items-center justify-between gap-3 px-3 py-6 text-xs text-zinc-500 sm:flex-row sm:px-5">
+      <footer className="shrink-0 border-t border-white/8 bg-[#09090B]">
+        <div className="studio-footer-inner mx-auto flex max-w-[1600px] flex-col items-center justify-between gap-3 px-3 py-6 text-xs text-zinc-500 sm:flex-row sm:px-5">
           <p className="font-mono text-[11px]">
             © 2026 TK Studio. All rights reserved.
           </p>
