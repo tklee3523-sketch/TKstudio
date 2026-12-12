@@ -50,8 +50,15 @@ export function Timeline({
       ? clips
       : clips.filter((c) => c.category === activeCategory);
 
-  // Give each clip a readable minimum width and scroll horizontally when clips exceed viewport
-  const pxPerSec = 22;
+  // Wider timeline scale so short-form clips remain clearly visible while long clips are capped
+  const pxPerSec =
+    totalDuration > 300
+      ? 6.5
+      : totalDuration > 120
+        ? 8.5
+        : totalDuration > 45
+          ? 12
+          : 20;
   const minTimelineWidthPx = Math.max(0, Math.round(totalDuration * pxPerSec));
 
   // Manual jump to the currently playing playhead position
@@ -182,13 +189,20 @@ export function Timeline({
     Math.max(0, (currentTime / Math.max(0.001, totalDuration)) * 100),
   );
 
-  // Ruler ticks spaced cleanly across the full scrollable timeline
-  const tickIntervalSec = totalDuration > 64 ? 8 : 6;
-  const tickCount = Math.max(4, Math.round(totalDuration / tickIntervalSec));
-  const ticks = Array.from({ length: tickCount + 1 }, (_, i) => {
-    const sec = (totalDuration / tickCount) * i;
-    return { sec, percent: (i / tickCount) * 100 };
-  });
+  // Ruler ticks at clean fixed intervals matched to the wider timeline scale
+  const tickIntervalSec =
+    totalDuration <= 90 ? 15 : 30;
+  const ticks: Array<{ sec: number; percent: number }> = [];
+  for (let sec = 0; sec <= totalDuration; sec += tickIntervalSec) {
+    ticks.push({
+      sec,
+      percent: (sec / Math.max(0.001, totalDuration)) * 100,
+    });
+  }
+  const lastTick = ticks[ticks.length - 1];
+  if (!lastTick || totalDuration - lastTick.sec >= tickIntervalSec * 0.4) {
+    ticks.push({ sec: totalDuration, percent: 100 });
+  }
 
   // Compute viewport-clamped popover coordinates when hovering a clip
   const renderPopover = () => {
@@ -261,7 +275,7 @@ export function Timeline({
       className="shrink-0 select-none overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
     >
       {/* Timeline Header Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
+      <div className="studio-timeline-header flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-300">
             SEQUENCE TIMELINE
@@ -273,10 +287,10 @@ export function Timeline({
             </span>
           ) : (
             <>
-              <span className="hidden font-mono text-[10px] text-zinc-500 sm:inline">
+              <span className="studio-timeline-hint hidden font-mono text-[10px] text-zinc-500 sm:inline">
                 Click to jump · Double-click clip for sound
               </span>
-              <span className="truncate font-mono text-[10px] text-zinc-500 sm:hidden">
+              <span className="studio-timeline-hint truncate font-mono text-[10px] text-zinc-500 sm:hidden">
                 Drag to scrub
               </span>
             </>
@@ -301,20 +315,20 @@ export function Timeline({
       </div>
 
       {/* Main Grid: Left Track Labels + Right Interactive Lanes */}
-      <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[128px_minmax(0,1fr)]">
+      <div className="studio-timeline-grid grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[128px_minmax(0,1fr)]">
         {/* Left Track Header Column — synced with Header category filter */}
         <div className="border-r border-white/10 bg-[#0D0D10]">
           <button
             type="button"
             onClick={() => onSelectCategory('all')}
             title="Show all tracks"
-            className={`flex h-7 w-full items-center justify-between border-b border-white/10 px-2.5 text-left font-mono text-[10px] uppercase tracking-wider transition-colors sm:px-3 ${
+            className={`studio-timeline-ruler-btn flex h-7 w-full items-center justify-between border-b border-white/10 px-2.5 text-left font-mono text-[10px] uppercase tracking-wider transition-colors sm:px-3 ${
               activeCategory === 'all'
                 ? 'text-zinc-300'
                 : 'text-zinc-400 hover:bg-white/5 hover:text-white'
             }`}
           >
-            <span>TRACKS</span>
+            <span className="studio-timeline-tracks-text">TRACKS</span>
             {activeCategory !== 'all' && (
               <span className="rounded bg-white/10 px-1 py-0.5 text-[8px] text-zinc-200">
                 ALL
@@ -342,7 +356,7 @@ export function Timeline({
                     ? `Click again to return to All (${track.label})`
                     : `Activate ${track.label} track`
                 }
-                className={`relative flex h-[var(--studio-track-h)] w-full items-center gap-2 border-b border-white/6 px-2.5 text-left transition-all last:border-b-0 sm:px-3 ${
+                className={`studio-timeline-track-btn relative flex h-[var(--studio-track-h)] w-full items-center gap-2 border-b border-white/6 px-2.5 text-left transition-all last:border-b-0 sm:px-3 ${
                   isSelectedTrack
                     ? 'bg-white/[0.08] text-white'
                     : isTrackDisabled
@@ -358,9 +372,9 @@ export function Timeline({
                   />
                 )}
                 <span
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                  className={`studio-timeline-track-code rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
                     isSelectedTrack
-                      ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
+                      ? 'border-[#E5484D] bg-[#E5484D] text-white'
                       : isPlayingTrack
                         ? 'border-white/25 bg-zinc-800 text-white'
                         : 'border-white/10 bg-zinc-900 text-zinc-300'
@@ -369,7 +383,7 @@ export function Timeline({
                   {track.code}
                 </span>
                 <span
-                  className={`truncate text-[11px] font-medium transition-colors ${
+                  className={`studio-timeline-track-label truncate text-[11px] font-medium transition-colors ${
                     isSelectedTrack || isPlayingTrack
                       ? 'text-zinc-100'
                       : 'text-zinc-400'
@@ -399,7 +413,7 @@ export function Timeline({
             className="relative cursor-pointer touch-pan-x overflow-hidden bg-[#0A0A0D]"
           >
           {/* Timecode Ruler */}
-          <div className="relative h-7 border-b border-white/10 bg-[#0E0E11]">
+          <div className="studio-timeline-ruler relative h-7 border-b border-white/10 bg-[#0E0E11]">
             {ticks.map((tick, idx) => (
               <div
                 key={idx}
@@ -502,7 +516,7 @@ export function Timeline({
                             ? `Switch to ${clip.trackCode} ${clip.trackLabel} and play "${clip.title}"`
                             : clip.title
                         }
-                        className={`group/clip absolute bottom-1.5 top-1.5 overflow-hidden rounded-md border transition-all ${
+                        className={`studio-timeline-clip group/clip absolute bottom-1.5 top-1.5 overflow-hidden rounded-md border transition-all ${
                           isTrackDisabled
                             ? 'cursor-pointer border-white/8 bg-[#101013] opacity-25 grayscale hover:border-white/30 hover:opacity-65 hover:grayscale-0'
                             : isActive
@@ -510,8 +524,8 @@ export function Timeline({
                               : 'border-white/12 bg-[#16161A] hover:border-white/25 hover:bg-[#1C1C21]'
                         }`}
                         style={{
-                          left: `calc(${leftPct}% + 2px)`,
-                          width: `calc(${widthPct}% - 4px)`,
+                          left: `calc(${leftPct}% + 1px)`,
+                          width: `max(4px, calc(${widthPct}% - 2px))`,
                         }}
                       >
                         {/* Inline clip thumbnail backdrop visible directly on the timeline */}
@@ -542,9 +556,9 @@ export function Timeline({
                           />
                         )}
 
-                        <div className="relative z-10 flex h-full items-center gap-2 pr-2">
+                        <div className="studio-timeline-clip-inner relative z-10 flex h-full items-center gap-1.5 pr-1.5">
                           {/* Crisp leading thumbnail frame inside the timeline clip */}
-                          <div className="relative h-full w-14 shrink-0 overflow-hidden border-r border-white/15 bg-black sm:w-16">
+                          <div className="studio-timeline-clip-thumb relative h-full w-10 shrink-0 overflow-hidden border-r border-white/15 bg-black sm:w-12">
                             <ThumbnailImage
                               youtubeId={clip.youtubeId}
                               localThumbnail={clip.localThumbnail}
@@ -554,7 +568,7 @@ export function Timeline({
                           </div>
 
                           <span
-                            className={`min-w-0 flex-1 truncate text-[11px] font-medium drop-shadow-sm ${
+                            className={`studio-timeline-clip-title min-w-0 flex-1 truncate text-[11px] font-medium drop-shadow-sm ${
                               isActive
                                 ? 'text-white'
                                 : 'text-zinc-200 group-hover/clip:text-white'
@@ -562,7 +576,7 @@ export function Timeline({
                           >
                             {clip.title}
                           </span>
-                          <span className="hidden shrink-0 rounded bg-black/55 px-1 py-0.5 font-mono text-[9px] text-zinc-300 sm:inline">
+                          <span className="studio-timeline-clip-aspect hidden shrink-0 rounded bg-black/55 px-1 py-0.5 font-mono text-[9px] text-zinc-300 sm:inline">
                             {clip.aspect}
                           </span>
                         </div>

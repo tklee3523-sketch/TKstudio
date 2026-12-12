@@ -8,7 +8,7 @@ import {
   Rewind,
   SkipBack,
   SkipForward,
-  Volume2,
+  SquarePlay,
   VolumeX,
 } from 'lucide-react';
 import type { TimelineClip } from '../types/portfolio';
@@ -30,6 +30,8 @@ interface ProgramMonitorProps {
   canNextClip: boolean;
   isPrevRestart: boolean;
   restartSignal: number;
+  seekSignal: number;
+  onSeekTime: (timeSec: number) => void;
   onSetPlaying: (playing: boolean) => void;
   onTogglePlay: () => void;
   onPrevClip: () => void;
@@ -43,7 +45,7 @@ const BRIDGE_HANDSHAKE_MAX_ATTEMPTS = 20;
 const IDLE_HIDE_MS = 2500;
 const IFRAME_REVEAL_DELAY_MS = 650;
 const RESUME_COVER_HOLD_MS = 1200;
-const DOUBLE_TAP_WINDOW_MS = 280;
+const DOUBLE_TAP_WINDOW_MS = 320;
 const DOUBLE_TAP_SEEK_SEC = 5;
 const SEEK_FEEDBACK_MS = 750;
 const SHOW_PLAYER_NAV_OVERLAY = false;
@@ -57,6 +59,8 @@ export function ProgramMonitor({
   canNextClip,
   isPrevRestart,
   restartSignal,
+  seekSignal,
+  onSeekTime,
   onSetPlaying,
   onTogglePlay,
   onPrevClip,
@@ -67,6 +71,8 @@ export function ProgramMonitor({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const bgIframeRef = useRef<HTMLIFrameElement | null>(null);
   const isPlayingRef = useRef(isPlaying);
+  const currentTimeRef = useRef(currentTime);
+  const activeClipRef = useRef(activeClip);
   const hasStartedRef = useRef(false);
   const lastCommandAtRef = useRef(0);
   const lastSyncedFromYoutubeRef = useRef<boolean | null>(null);
@@ -94,7 +100,9 @@ export function ProgramMonitor({
 
   const [isOverlayVisible, setIsOverlayVisible] = useState(!isPlaying);
   const [isIframeVisible, setIsIframeVisible] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
+  const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
   const [seekFeedback, setSeekFeedback] = useState<{
     side: 'left' | 'right';
     totalSec: number;
@@ -102,6 +110,8 @@ export function ProgramMonitor({
   } | null>(null);
 
   isPlayingRef.current = isPlaying;
+  currentTimeRef.current = currentTime;
+  activeClipRef.current = activeClip;
 
   const isYoutubeHoldingNativeUi = useCallback(() => {
     if (!isPlayingRef.current) return true;
@@ -161,15 +171,35 @@ export function ProgramMonitor({
       } else if (doc.webkitExitFullscreen) {
         void doc.webkitExitFullscreen();
       }
+      setIsFallbackFullscreen(false);
+      return;
+    }
+
+    if (isFallbackFullscreen) {
+      setIsFallbackFullscreen(false);
       return;
     }
 
     if (stage?.requestFullscreen) {
-      void stage.requestFullscreen().catch(() => {});
+      void stage.requestFullscreen().catch(() => {
+        setIsFallbackFullscreen(true);
+      });
     } else if (stage?.webkitRequestFullscreen) {
-      void stage.webkitRequestFullscreen();
+      try {
+        const result = stage.webkitRequestFullscreen();
+        if (result && typeof (result as Promise<void>).catch === 'function') {
+          void (result as Promise<void>).catch(() => {
+            setIsFallbackFullscreen(true);
+          });
+        }
+      } catch {
+        setIsFallbackFullscreen(true);
+      }
+    } else {
+      // iOS Safari fallback: expand player stage to fill viewport
+      setIsFallbackFullscreen(true);
     }
-  }, []);
+  }, [isFallbackFullscreen]);
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -177,16 +207,28 @@ export function ProgramMonitor({
         webkitFullscreenElement?: Element | null;
       };
       const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
-      setIsFullscreen(Boolean(activeFs && activeFs === playerStageRef.current));
+      const nativeActive = Boolean(activeFs && activeFs === playerStageRef.current);
+      setIsNativeFullscreen(nativeActive);
+      if (nativeActive) {
+        setIsFallbackFullscreen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && isFallbackFullscreen) {
+        setIsFallbackFullscreen(false);
+      }
     };
 
     document.addEventListener('fullscreenchange', syncFullscreen);
     document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    window.addEventListener('keydown', handleEscape);
     return () => {
       document.removeEventListener('fullscreenchange', syncFullscreen);
       document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+      window.removeEventListener('keydown', handleEscape);
     };
-  }, []);
+  }, [isFallbackFullscreen]);
 
   const getRemainingNativeCoverMs = useCallback(() => {
     return Math.max(0, nativeCoverUntilRef.current - performance.now());
@@ -421,18 +463,41 @@ export function ProgramMonitor({
     }
   }, [restartSignal, extendNativeCover, showOverlay]);
 
+  // Sync timeline-initiated seek/scrub position directly into the YouTube preview player
+  useEffect(() => {
+    if (seekSignal === 0) return;
+    const clip = activeClipRef.current;
+    if (!clip) return;
+    const clipDuration = Math.max(0.5, clip.endSec - clip.startSec);
+    const localOffset = Math.min(
+      Math.max(0, currentTimeRef.current - clip.startSec),
+      Math.max(0, clipDuration - 0.1),
+    );
+    const now = performance.now();
+    youtubeTimeRef.current = localOffset;
+    lastYoutubeInfoAtRef.current = now;
+    lastCommandAtRef.current = now;
+    sendYoutubeCommand(iframeRef.current, 'seekTo', [localOffset, true]);
+    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [localOffset, true]);
+  }, [seekSignal]);
+
   const seekBySeconds = useCallback(
     (deltaSec: number) => {
       const now = performance.now();
+      const clip = activeClipRef.current;
       const elapsed =
         isPlayingRef.current && lastYoutubeInfoAtRef.current > 0
           ? (now - lastYoutubeInfoAtRef.current) / 1000
           : 0;
       const baseSec = youtubeTimeRef.current + elapsed;
-      const dur = youtubeDurationRef.current;
+      const clipDur = clip ? clip.endSec - clip.startSec : 0;
+      const dur =
+        clipDur > 0 && youtubeDurationRef.current > 0
+          ? Math.min(clipDur, youtubeDurationRef.current)
+          : clipDur || youtubeDurationRef.current;
       const target =
         dur > 0
-          ? Math.min(Math.max(0, baseSec + deltaSec), dur)
+          ? Math.min(Math.max(0, baseSec + deltaSec), Math.max(0, dur - 0.1))
           : Math.max(0, baseSec + deltaSec);
 
       youtubeTimeRef.current = target;
@@ -440,6 +505,9 @@ export function ProgramMonitor({
       lastCommandAtRef.current = now;
       sendYoutubeCommand(iframeRef.current, 'seekTo', [target, true]);
       sendYoutubeCommand(bgIframeRef.current, 'seekTo', [target, true]);
+      if (clip) {
+        onSeekTime(clip.startSec + target);
+      }
 
       const side: 'left' | 'right' = deltaSec < 0 ? 'left' : 'right';
       setSeekFeedback((prev) => ({
@@ -455,7 +523,7 @@ export function ProgramMonitor({
         setSeekFeedback(null);
       }, SEEK_FEEDBACK_MS);
     },
-    [clearSeekFeedbackTimer],
+    [clearSeekFeedbackTimer, onSeekTime],
   );
 
   const handleBgIframeLoad = useCallback(() => {
@@ -578,6 +646,25 @@ export function ProgramMonitor({
         disableYoutubeCaptions(iframeRef.current);
 
         if (isInitialStart) {
+          const clip = activeClipRef.current;
+          if (clip) {
+            const initialOffset = Math.max(
+              0,
+              currentTimeRef.current - clip.startSec,
+            );
+            if (initialOffset > 0.5) {
+              youtubeTimeRef.current = initialOffset;
+              lastYoutubeInfoAtRef.current = performance.now();
+              sendYoutubeCommand(iframeRef.current, 'seekTo', [
+                initialOffset,
+                true,
+              ]);
+              sendYoutubeCommand(bgIframeRef.current, 'seekTo', [
+                initialOffset,
+                true,
+              ]);
+            }
+          }
           // Hold clean thumbnail briefly while YouTube's initial fade-in settles, then reveal playing iframe
           clearIframeRevealTimer();
           iframeRevealTimerRef.current = window.setTimeout(() => {
@@ -694,7 +781,7 @@ export function ProgramMonitor({
       className="studio-monitor-card overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
     >
       {/* Top Broadcast Status Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
+      <div className="studio-monitor-topbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 sm:px-4">
         <div className="flex items-center gap-2.5">
           <span className="flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-200">
             <span
@@ -813,19 +900,6 @@ export function ProgramMonitor({
         }}
         onClick={(event) => {
           const runSingleClick = () => {
-            if (lastPointerTypeRef.current === 'touch') {
-              if (!isPlayingRef.current) {
-                onTogglePlay();
-                showOverlay(IDLE_HIDE_MS);
-                return;
-              }
-              if (!isOverlayVisible) {
-                showOverlay(IDLE_HIDE_MS);
-              } else {
-                hideOverlayRespectingNativeCover();
-              }
-              return;
-            }
             onTogglePlay();
             showOverlay(IDLE_HIDE_MS);
           };
@@ -864,8 +938,12 @@ export function ProgramMonitor({
             runSingleClick();
           }, DOUBLE_TAP_WINDOW_MS);
         }}
-        className={`relative w-full select-none overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
-          isFullscreen ? 'h-full' : 'studio-monitor-stage'
+        className={`w-full select-none touch-manipulation overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
+          isFallbackFullscreen
+            ? 'fixed inset-0 z-50 h-dvh w-screen'
+            : isNativeFullscreen
+              ? 'relative h-full'
+              : 'relative studio-monitor-stage'
         } ${isPlaying && !overlayShown ? 'cursor-none' : 'cursor-pointer'}`}
       >
         {isVertical ? (
@@ -1066,7 +1144,7 @@ export function ProgramMonitor({
           </div>
         )}
 
-        {/* Bottom-right Controls: Standalone Sound Player + Fullscreen */}
+        {/* Bottom-right Controls: Standalone Sound Player + Fullscreen (always visible) */}
         <div
           onPointerEnter={(event) => {
             if (event.pointerType !== 'touch') {
@@ -1082,11 +1160,7 @@ export function ProgramMonitor({
               }
             }
           }}
-          className={`absolute right-3 bottom-3 z-30 flex items-center gap-1.5 transition-opacity duration-200 ${
-            overlayShown
-              ? 'pointer-events-auto opacity-100'
-              : 'pointer-events-none opacity-0'
-          }`}
+          className="pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1.5"
         >
           <button
             type="button"
@@ -1101,14 +1175,14 @@ export function ProgramMonitor({
               } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
                 void doc.webkitExitFullscreen();
               }
+              setIsFallbackFullscreen(false);
               onOpenModal(activeClip);
             }}
             aria-label={`Open ${activeClip.title} with sound`}
             title="단독 플레이어로 보기"
-            className="flex h-9 items-center gap-1.5 rounded-full bg-black/45 px-3 font-mono text-[10px] font-medium text-white backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
           >
-            <Volume2 className="h-3.5 w-3.5 text-[#E5484D]" />
-            <span>Watch with Sound</span>
+            <SquarePlay className="h-4 w-4" />
           </button>
 
           <button
@@ -1140,9 +1214,9 @@ export function ProgramMonitor({
       </div>
 
       {/* Metadata, SMPTE Timecode & NLE Transport Deck */}
-      <div className="flex shrink-0 flex-col gap-2.5 border-t border-white/10 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+      <div className="studio-monitor-deck flex shrink-0 flex-col gap-2.5 border-t border-white/10 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
         <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+          <div className="studio-monitor-eyebrow flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
             <span className="text-zinc-200">{activeClip.role}</span>
             <span>·</span>
             <span>{activeClip.client}</span>
@@ -1151,17 +1225,17 @@ export function ProgramMonitor({
             <span>·</span>
             <span>RT {activeClip.runtimeLabel}</span>
           </div>
-          <h1 className="truncate font-display text-base font-semibold tracking-tight text-white sm:text-lg">
+          <h1 className="studio-monitor-title truncate font-display text-base font-semibold tracking-tight text-white sm:text-lg">
             {activeClip.title}
           </h1>
-          <p className="line-clamp-1 text-xs text-zinc-400">
+          <p className="studio-monitor-desc line-clamp-1 text-xs text-zinc-400">
             {activeClip.description}
           </p>
         </div>
 
         {/* SMPTE 24fps Timecode + External NLE Transport Controls (synced with overlay) */}
         <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
-          <div className="rounded-md border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100">
+          <div className="studio-monitor-timecode rounded-md border border-white/10 bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100">
             <span>{formatSMPTE(currentTime)}</span>
             <span className="mx-1.5 text-zinc-600">/</span>
             <span className="text-zinc-500">{formatSMPTE(totalDuration)}</span>

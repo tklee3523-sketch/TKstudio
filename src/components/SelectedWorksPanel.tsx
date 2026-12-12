@@ -3,22 +3,22 @@ import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ExternalLink,
   Pencil,
-  Play,
   Plus,
   Smartphone,
   Trash2,
   Tv,
 } from 'lucide-react';
-import type { TimelineClip } from '../types/portfolio';
-import { formatShortTime } from '../utils/youtube';
+import { TRACK_MAP } from '../data/portfolio';
+import type { PortfolioCategory, TimelineClip } from '../types/portfolio';
+import { formatShortTime, getYoutubeWatchUrl } from '../utils/youtube';
 import { ThumbnailImage } from './ThumbnailImage';
 
 interface SelectedWorksPanelProps {
   clips: TimelineClip[];
   activeClipId: string | null;
+  activeCategory: PortfolioCategory;
   isAdmin: boolean;
   onSelectClip: (clip: TimelineClip) => void;
-  onOpenModal: (clip: TimelineClip) => void;
   onAddProject: () => void;
   onEditProject: (clip: TimelineClip) => void;
   onDeleteProject: (id: string) => void;
@@ -27,14 +27,16 @@ interface SelectedWorksPanelProps {
 export function SelectedWorksPanel({
   clips,
   activeClipId,
+  activeCategory,
   isAdmin,
   onSelectClip,
-  onOpenModal,
   onAddProject,
   onEditProject,
   onDeleteProject,
 }: SelectedWorksPanelProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const activeTrack =
+    activeCategory === 'all' ? null : TRACK_MAP[activeCategory];
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -50,30 +52,43 @@ export function SelectedWorksPanel({
       aria-label="Selected Works"
       className="studio-bin overflow-hidden rounded-xl border border-white/10 bg-[#111113]"
     >
-      <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-3.5 py-2.5 sm:px-4">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-200">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-zinc-200">
             SELECTED WORKS
           </span>
-          <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
+          <span className="shrink-0 rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
             {clips.length}
           </span>
         </div>
 
-        {isAdmin ? (
-          <button
-            type="button"
-            onClick={onAddProject}
-            className="inline-flex items-center gap-1 rounded bg-zinc-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-950 transition-colors hover:bg-white"
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={`max-w-[140px] truncate rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${
+              activeTrack
+                ? 'border-white/20 bg-white/10 text-zinc-100'
+                : 'border-white/10 bg-white/[0.04] text-zinc-400'
+            }`}
+            title={
+              activeTrack
+                ? `${activeTrack.code} · ${activeTrack.label}`
+                : 'All Tracks'
+            }
           >
-            <Plus className="h-3 w-3" />
-            Add
-          </button>
-        ) : (
-          <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-            BIN
+            {activeTrack ? `${activeTrack.code} · ${activeTrack.label}` : 'ALL'}
           </span>
-        )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onAddProject}
+              className="inline-flex items-center gap-1 rounded bg-zinc-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-950 transition-colors hover:bg-white"
+            >
+              <Plus className="h-3 w-3" />
+              Add
+            </button>
+          )}
+        </div>
       </div>
 
       <LayoutGroup>
@@ -159,19 +174,6 @@ export function SelectedWorksPanel({
                     <p className="truncate text-[11px] text-zinc-400">
                       {clip.role} · {clip.year}
                     </p>
-
-                    {clip.moreUrl && (
-                      <a
-                        href={clip.moreUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(event) => event.stopPropagation()}
-                        className="inline-flex items-center gap-1 pt-0.5 font-mono text-[10px] text-zinc-400 transition-colors hover:text-zinc-100"
-                      >
-                        <span>{clip.moreLabel ?? '더보기'}</span>
-                        <ExternalLink className="h-2.5 w-2.5" />
-                      </a>
-                    )}
                   </div>
 
                   {/* Action Buttons */}
@@ -226,22 +228,28 @@ export function SelectedWorksPanel({
                       </>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onOpenModal(clip);
-                      }}
-                      aria-label={`Play ${clip.title} with sound`}
-                      title="Watch with Sound"
-                      className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
-                        isActive
-                          ? 'border-white/25 bg-zinc-100 text-zinc-950 hover:bg-white'
-                          : 'border-white/10 bg-[#18181B] text-zinc-400 hover:border-white/25 hover:text-white'
-                      }`}
+                    <a
+                      href={
+                        clip.moreUrl ||
+                        getYoutubeWatchUrl(clip.youtubeId, clip.aspect)
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(event) => event.stopPropagation()}
+                      aria-label={
+                        clip.moreUrl
+                          ? (clip.moreLabel ?? '외부 링크 열기')
+                          : `${clip.title} YouTube에서 보기`
+                      }
+                      title={
+                        clip.moreUrl
+                          ? (clip.moreLabel ?? '더보기')
+                          : 'YouTube에서 보기'
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/10 bg-[#18181B] text-zinc-400 transition-colors hover:border-white/25 hover:text-white"
                     >
-                      <Play className="ml-0.5 h-3 w-3 fill-current" />
-                    </button>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
                   </div>
                 </motion.div>
               );

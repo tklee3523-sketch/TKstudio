@@ -17,6 +17,7 @@ import {
   disableYoutubeCaptions,
   formatShortTime,
   getYoutubeModalEmbedUrl,
+  getYoutubePreviewEmbedUrl,
   getYoutubeWatchUrl,
   initYoutubePlayerBridge,
   sendYoutubeCommand,
@@ -39,7 +40,7 @@ const IDLE_HIDE_MS = 2500;
 const IFRAME_REVEAL_DELAY_MS = 650;
 const RESUME_COVER_HOLD_MS = 1200;
 const RESTART_THRESHOLD_SEC = 3;
-const DOUBLE_TAP_WINDOW_MS = 280;
+const DOUBLE_TAP_WINDOW_MS = 320;
 const DOUBLE_TAP_SEEK_SEC = 5;
 const SEEK_FEEDBACK_MS = 750;
 const SHOW_PLAYER_NAV_OVERLAY = false;
@@ -54,6 +55,7 @@ export function VideoModal({
 }: VideoModalProps) {
   const playerStageRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const bgIframeRef = useRef<HTMLIFrameElement | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
   const lastCommandAtRef = useRef(0);
   const lastInfoTimeAtRef = useRef(0);
@@ -84,7 +86,14 @@ export function VideoModal({
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [isOverlayVisible, setIsOverlayVisible] = useState(false);
   const [isIframeVisible, setIsIframeVisible] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
+  const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
+  const [isPortrait, setIsPortrait] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(orientation: portrait)').matches
+      : false,
+  );
   const [seekFeedback, setSeekFeedback] = useState<{
     side: 'left' | 'right';
     totalSec: number;
@@ -159,15 +168,34 @@ export function VideoModal({
       } else if (doc.webkitExitFullscreen) {
         void doc.webkitExitFullscreen();
       }
+      setIsFallbackFullscreen(false);
+      return;
+    }
+
+    if (isFallbackFullscreen) {
+      setIsFallbackFullscreen(false);
       return;
     }
 
     if (stage?.requestFullscreen) {
-      void stage.requestFullscreen().catch(() => {});
+      void stage.requestFullscreen().catch(() => {
+        setIsFallbackFullscreen(true);
+      });
     } else if (stage?.webkitRequestFullscreen) {
-      void stage.webkitRequestFullscreen();
+      try {
+        const result = stage.webkitRequestFullscreen();
+        if (result && typeof (result as Promise<void>).catch === 'function') {
+          void (result as Promise<void>).catch(() => {
+            setIsFallbackFullscreen(true);
+          });
+        }
+      } catch {
+        setIsFallbackFullscreen(true);
+      }
+    } else {
+      setIsFallbackFullscreen(true);
     }
-  }, []);
+  }, [isFallbackFullscreen]);
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -175,7 +203,11 @@ export function VideoModal({
         webkitFullscreenElement?: Element | null;
       };
       const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
-      setIsFullscreen(Boolean(activeFs && activeFs === playerStageRef.current));
+      const nativeActive = Boolean(activeFs && activeFs === playerStageRef.current);
+      setIsNativeFullscreen(nativeActive);
+      if (nativeActive) {
+        setIsFallbackFullscreen(false);
+      }
     };
 
     document.addEventListener('fullscreenchange', syncFullscreen);
@@ -183,6 +215,21 @@ export function VideoModal({
     return () => {
       document.removeEventListener('fullscreenchange', syncFullscreen);
       document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia('(orientation: portrait)');
+    const syncOrientation = () => {
+      setIsPortrait(mql.matches || window.innerHeight > window.innerWidth);
+    };
+    syncOrientation();
+    mql.addEventListener('change', syncOrientation);
+    window.addEventListener('resize', syncOrientation);
+    return () => {
+      mql.removeEventListener('change', syncOrientation);
+      window.removeEventListener('resize', syncOrientation);
     };
   }, []);
 
@@ -281,6 +328,7 @@ export function VideoModal({
     clearSingleClickTimer();
     clearSeekFeedbackTimer();
     setSeekFeedback(null);
+    setIsFallbackFullscreen(false);
     lastTapRef.current = null;
     setIsIframeVisible(false);
     hasStartedRef.current = false;
@@ -331,6 +379,18 @@ export function VideoModal({
     scheduleHideOverlay,
   ]);
 
+  const handleBgIframeLoad = useCallback(() => {
+    const bgIframe = bgIframeRef.current;
+    if (!bgIframe) return;
+    if (!isPlayingRef.current) {
+      sendYoutubeCommand(bgIframe, 'pauseVideo');
+    } else if (currentTimeRef.current > 0.25) {
+      sendYoutubeCommand(bgIframe, 'seekTo', [currentTimeRef.current, true]);
+    }
+    window.setTimeout(() => disableYoutubeCaptions(bgIframeRef.current), 500);
+    window.setTimeout(() => disableYoutubeCaptions(bgIframeRef.current), 1500);
+  }, []);
+
   const handleIframeLoad = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe) return;
@@ -374,6 +434,7 @@ export function VideoModal({
       awaitingPlayConfirmRef.current = true;
       extendNativeCover(RESUME_COVER_HOLD_MS);
       sendYoutubeCommand(iframe, 'playVideo');
+      sendYoutubeCommand(bgIframeRef.current, 'playVideo');
       showOverlay(RESUME_COVER_HOLD_MS);
       return;
     }
@@ -383,6 +444,7 @@ export function VideoModal({
       isPlayingRef.current = false;
       setIsPlaying(false);
       sendYoutubeCommand(iframe, 'pauseVideo');
+      sendYoutubeCommand(bgIframeRef.current, 'pauseVideo');
       clearHideTimer();
       setIsOverlayVisible(true);
       return;
@@ -392,6 +454,7 @@ export function VideoModal({
     if (dur > 0 && currentTimeRef.current >= dur - 0.35) {
       setCurrentTime(0);
       sendYoutubeCommand(iframe, 'seekTo', [0, true]);
+      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
     }
     if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) {
       awaitingPlayConfirmRef.current = true;
@@ -400,6 +463,7 @@ export function VideoModal({
     isPlayingRef.current = true;
     setIsPlaying(true);
     sendYoutubeCommand(iframe, 'playVideo');
+    sendYoutubeCommand(bgIframeRef.current, 'playVideo');
     showOverlay(RESUME_COVER_HOLD_MS);
   }, [clearHideTimer, clearIframeRevealTimer, extendNativeCover, showOverlay]);
 
@@ -427,6 +491,10 @@ export function VideoModal({
         clamped,
         allowSeekAhead,
       ]);
+      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [
+        clamped,
+        allowSeekAhead,
+      ]);
       showOverlay(IDLE_HIDE_MS);
     },
     [extendNativeCover, showOverlay],
@@ -443,6 +511,7 @@ export function VideoModal({
       setCurrentTime(clamped);
       lastInfoTimeAtRef.current = performance.now();
       sendYoutubeCommand(iframeRef.current, 'seekTo', [clamped, true]);
+      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [clamped, true]);
 
       const side: 'left' | 'right' = deltaSec < 0 ? 'left' : 'right';
       setSeekFeedback((prev) => ({
@@ -482,6 +551,8 @@ export function VideoModal({
       lastInfoTimeAtRef.current = performance.now();
       sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
       sendYoutubeCommand(iframeRef.current, 'playVideo');
+      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
+      sendYoutubeCommand(bgIframeRef.current, 'playVideo');
       setIsPlaying(true);
       showOverlay(IDLE_HIDE_MS);
       return;
@@ -625,6 +696,7 @@ export function VideoModal({
 
           if (!withinCommandGuard) {
             setIsPlaying(true);
+            sendYoutubeCommand(bgIframeRef.current, 'playVideo');
           }
         } else if (state === 3 || state === -1 || state === 5) {
           if (!hasStartedRef.current) {
@@ -637,6 +709,7 @@ export function VideoModal({
           setIsOverlayVisible(true);
           if (!withinCommandGuard) {
             setIsPlaying(false);
+            sendYoutubeCommand(bgIframeRef.current, 'pauseVideo');
           }
         } else if (state === 0) {
           awaitingPlayConfirmRef.current = false;
@@ -644,6 +717,7 @@ export function VideoModal({
           clearHideTimer();
           setIsOverlayVisible(true);
           setIsPlaying(false);
+          sendYoutubeCommand(bgIframeRef.current, 'pauseVideo');
           if (durationRef.current > 0) {
             setCurrentTime(durationRef.current);
           }
@@ -682,6 +756,7 @@ export function VideoModal({
       setScrubTime(nextTime);
       setCurrentTime(nextTime);
       sendYoutubeCommand(iframeRef.current, 'seekTo', [nextTime, false]);
+      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [nextTime, false]);
     };
 
     const handleEnd = (event: PointerEvent) => {
@@ -714,6 +789,11 @@ export function VideoModal({
           webkitFullscreenElement?: Element | null;
         };
         if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          return;
+        }
+        if (isFallbackFullscreen) {
+          event.preventDefault();
+          setIsFallbackFullscreen(false);
           return;
         }
         event.preventDefault();
@@ -757,6 +837,7 @@ export function VideoModal({
   }, [
     clip,
     onClose,
+    isFallbackFullscreen,
     handleTogglePlay,
     handleToggleMute,
     handleToggleFullscreen,
@@ -766,6 +847,7 @@ export function VideoModal({
   ]);
 
   const isVertical = clip?.aspect === '9:16';
+  const usePortraitLetterboxBlur = isPortrait && !isVertical;
   const displayTime = scrubTime ?? currentTime;
   const progressPercent =
     duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
@@ -786,7 +868,9 @@ export function VideoModal({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 backdrop-blur-sm sm:p-6"
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm ${
+            isFallbackFullscreen ? 'p-0' : 'p-3 sm:p-6'
+          }`}
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 10 }}
@@ -794,13 +878,18 @@ export function VideoModal({
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={(event) => event.stopPropagation()}
-            className={`relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-white/15 bg-[#111113] shadow-2xl ${
-              isVertical
-                ? 'max-w-[min(420px,calc(74dvh*9/16))]'
-                : 'max-w-[min(56rem,calc(74dvh*16/9))]'
+            className={`relative flex w-full flex-col overflow-hidden bg-[#111113] shadow-2xl ${
+              isFallbackFullscreen
+                ? 'h-dvh max-h-dvh max-w-none rounded-none border-0 bg-black'
+                : `max-h-[92dvh] rounded-xl border border-white/15 ${
+                    isVertical || usePortraitLetterboxBlur
+                      ? 'max-w-[min(420px,calc(74dvh*9/16))]'
+                      : 'max-w-[min(56rem,calc(74dvh*16/9))]'
+                  }`
             }`}
           >
             {/* Modal Header */}
+            {!isFallbackFullscreen && (
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
               <div className="min-w-0">
                 <p className="truncate font-display text-sm font-semibold text-white sm:text-base">
@@ -832,6 +921,7 @@ export function VideoModal({
                 </button>
               </div>
             </div>
+            )}
 
             {/* Player Stage: Custom Center Controller Overlay + Bottom Seek Bar covering native YouTube chrome */}
             <div
@@ -975,29 +1065,90 @@ export function VideoModal({
                   runSingleClick();
                 }, DOUBLE_TAP_WINDOW_MS);
               }}
-              className={`relative w-full select-none overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
+              className={`relative w-full select-none touch-manipulation overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
                 isPlaying && !overlayShown ? 'cursor-none' : 'cursor-pointer'
-              } ${isFullscreen ? 'h-full' : isVertical ? 'aspect-[9/16]' : 'aspect-video'}`}
+              } ${
+                isFullscreen
+                  ? 'flex-1 h-full'
+                  : isVertical || usePortraitLetterboxBlur
+                    ? 'aspect-[9/16]'
+                    : 'aspect-video'
+              }`}
             >
-              <ThumbnailImage
-                youtubeId={clip.youtubeId}
-                localThumbnail={clip.localThumbnail}
-                alt={clip.title}
-                loading="eager"
-                className="h-full w-full object-cover"
-              />
-              <iframe
-                ref={iframeRef}
-                key={clip.id}
-                src={getYoutubeModalEmbedUrl(clip.youtubeId, clip.aspect)}
-                title={clip.title}
-                referrerPolicy="strict-origin-when-cross-origin"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                onLoad={handleIframeLoad}
-                className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
-                  isIframeVisible ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
+              {usePortraitLetterboxBlur ? (
+                <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#060608]">
+                  {/* Blurred ambient video backdrop covering top/bottom letterbox bars in portrait */}
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                    <ThumbnailImage
+                      youtubeId={clip.youtubeId}
+                      localThumbnail={clip.localThumbnail}
+                      alt=""
+                      loading="eager"
+                      className="h-full w-full scale-110 object-cover opacity-55 blur-2xl brightness-[0.6]"
+                    />
+                    <iframe
+                      ref={bgIframeRef}
+                      key={`${clip.id}-modal-bg`}
+                      src={getYoutubePreviewEmbedUrl(clip.youtubeId)}
+                      title=""
+                      aria-hidden="true"
+                      tabIndex={-1}
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      onLoad={handleBgIframeLoad}
+                      className={`pointer-events-none absolute left-1/2 top-1/2 aspect-video h-full w-auto min-w-full max-w-none -translate-x-1/2 -translate-y-1/2 scale-110 border-0 blur-2xl brightness-[0.65] transition-opacity duration-300 ${
+                        isIframeVisible ? 'opacity-80' : 'opacity-0'
+                      }`}
+                    />
+                    <div className="absolute inset-0 bg-black/25" />
+                  </div>
+
+                  {/* Crisp centered 16:9 stage */}
+                  <div className="relative z-10 aspect-video w-full overflow-hidden border-y border-white/12 bg-black shadow-2xl">
+                    <ThumbnailImage
+                      youtubeId={clip.youtubeId}
+                      localThumbnail={clip.localThumbnail}
+                      alt={clip.title}
+                      loading="eager"
+                      className="h-full w-full object-cover"
+                    />
+                    <iframe
+                      ref={iframeRef}
+                      key={clip.id}
+                      src={getYoutubeModalEmbedUrl(clip.youtubeId, clip.aspect)}
+                      title={clip.title}
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      onLoad={handleIframeLoad}
+                      className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
+                        isIframeVisible ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <ThumbnailImage
+                    youtubeId={clip.youtubeId}
+                    localThumbnail={clip.localThumbnail}
+                    alt={clip.title}
+                    loading="eager"
+                    className="h-full w-full object-cover"
+                  />
+                  <iframe
+                    ref={iframeRef}
+                    key={clip.id}
+                    src={getYoutubeModalEmbedUrl(clip.youtubeId, clip.aspect)}
+                    title={clip.title}
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    onLoad={handleIframeLoad}
+                    className={`pointer-events-none absolute inset-x-0 -top-[320px] h-[calc(100%+640px)] w-full border-0 transition-opacity duration-300 ${
+                      isIframeVisible ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                </>
+              )}
 
               {/* Custom Prev/Next Overlay (temporarily hidden) */}
               {SHOW_PLAYER_NAV_OVERLAY && (
@@ -1161,6 +1312,10 @@ export function VideoModal({
                       target,
                       false,
                     ]);
+                    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [
+                      target,
+                      false,
+                    ]);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === 'ArrowLeft') {
@@ -1250,7 +1405,7 @@ export function VideoModal({
             </div>
 
             {/* Planning Note & Archive Link Footer */}
-            {(clip.description || clip.moreUrl) && (
+            {!isFallbackFullscreen && (clip.description || clip.moreUrl) && (
               <div className="flex flex-col gap-2 border-t border-white/10 bg-[#0D0D10] px-4 py-2.5 text-xs leading-relaxed text-zinc-400 sm:flex-row sm:items-center sm:justify-between">
                 <span>{clip.description}</span>
                 {clip.moreUrl && (
