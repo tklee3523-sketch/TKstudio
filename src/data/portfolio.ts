@@ -66,7 +66,7 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '16:9',
     youtubeId: 'nP6Vxgnw_JM',
     localThumbnail: '/thumbnails/production-01.webp',
-    previewStartSec: 172,
+    previewStartSec: 38,
     previewDuration: 205,
     runtimeLabel: '03:25',
     description:
@@ -99,7 +99,7 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '16:9',
     youtubeId: '-7dyDPKh2pc',
     localThumbnail: '/thumbnails/video-journalist-01.webp',
-    previewStartSec: 44,
+    previewStartSec: 208,
     previewDuration: 331,
     runtimeLabel: '05:31',
     description:
@@ -118,7 +118,6 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '16:9',
     youtubeId: 'VMWF5mPE1m4',
     localThumbnail: '/thumbnails/motion-2d-01.webp',
-    previewStartSec: 12,
     previewDuration: 44,
     runtimeLabel: '00:44',
     description:
@@ -474,7 +473,6 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'Dpoe3MXksGg',
     localThumbnail: '/thumbnails/short-form-23.webp',
-    previewStartSec: 16,
     previewDuration: 60,
     runtimeLabel: '01:00',
     description:
@@ -560,7 +558,6 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'RH5A7rcw0EI',
     localThumbnail: '/thumbnails/short-form-26.webp',
-    previewStartSec: 21,
     previewDuration: 56,
     runtimeLabel: '00:56',
     description:
