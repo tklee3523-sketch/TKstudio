@@ -23,5 +23,5 @@ generated
 
 # Runtime & Secrets
 .env
-data/
+/data/
 
