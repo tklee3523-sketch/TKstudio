@@ -19,6 +19,8 @@ export interface PortfolioItem {
   youtubeId: string;
   /** Optional local static image path under /thumbnails/... */
   localThumbnail?: string;
+  /** Optional highlight start offset within the YouTube video (seconds) for timeline preview */
+  previewStartSec?: number;
   /** Preview segment duration on the NLE timeline (seconds) */
   previewDuration: number;
   /** Real video runtime label for metadata */
