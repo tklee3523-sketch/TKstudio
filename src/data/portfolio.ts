@@ -66,8 +66,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '16:9',
     youtubeId: 'nP6Vxgnw_JM',
     localThumbnail: '/thumbnails/production-01.webp',
-    previewDuration: 8,
-    runtimeLabel: '16:9',
+    previewDuration: 205,
+    runtimeLabel: '03:25',
     description:
       '기획부터 촬영, 편집까지 전 과정을 단독으로 진행한 영상 프로젝트.',
   },
@@ -81,8 +81,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: '2gHBoqwmkmM',
     localThumbnail: '/thumbnails/short-form-01.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 18,
+    runtimeLabel: '00:18',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 맛집 리뷰 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -98,8 +98,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '16:9',
     youtubeId: '-7dyDPKh2pc',
     localThumbnail: '/thumbnails/video-journalist-01.webp',
-    previewDuration: 8,
-    runtimeLabel: '16:9',
+    previewDuration: 331,
+    runtimeLabel: '05:31',
     description:
       '3개월간 200여 개의 현장영상을 협업 없이 단독 촬영·취재·편집으로 제작.',
     moreUrl:
@@ -116,8 +116,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '16:9',
     youtubeId: 'VMWF5mPE1m4',
     localThumbnail: '/thumbnails/motion-2d-01.webp',
-    previewDuration: 8,
-    runtimeLabel: '16:9',
+    previewDuration: 44,
+    runtimeLabel: '00:44',
     description:
       '현업에서 제작하고 있는 2D 모션 그래픽 기반 교육영상 포트폴리오.',
   },
@@ -131,8 +131,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'pg19mkztH4c',
     localThumbnail: '/thumbnails/short-form-16.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 15,
+    runtimeLabel: '00:15',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -148,8 +148,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'hIKyOX2Bw-8',
     localThumbnail: '/thumbnails/short-form-19.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 27,
+    runtimeLabel: '00:27',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -165,8 +165,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'dvfoxLb3u0w',
     localThumbnail: '/thumbnails/short-form-04.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 14,
+    runtimeLabel: '00:14',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -182,8 +182,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'XE1KJIMIscM',
     localThumbnail: '/thumbnails/short-form-09.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 20,
+    runtimeLabel: '00:20',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -199,8 +199,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'LIj51h3fkwM',
     localThumbnail: '/thumbnails/short-form-12.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 17,
+    runtimeLabel: '00:17',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -216,8 +216,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'oXkaWkfQeGM',
     localThumbnail: '/thumbnails/short-form-20.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 27,
+    runtimeLabel: '00:27',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -233,8 +233,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'fMpoHfgXgZA',
     localThumbnail: '/thumbnails/short-form-27.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 3,
+    runtimeLabel: '00:03',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -250,8 +250,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: '-QCXXLEbZ78',
     localThumbnail: '/thumbnails/short-form-10.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 17,
+    runtimeLabel: '00:17',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -267,8 +267,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: '7T9lwNAAcmQ',
     localThumbnail: '/thumbnails/short-form-15.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 17,
+    runtimeLabel: '00:17',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -284,8 +284,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: '0vJZiB1-DCs',
     localThumbnail: '/thumbnails/short-form-05.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 16,
+    runtimeLabel: '00:16',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -301,8 +301,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'c3ZFt7vN0As',
     localThumbnail: '/thumbnails/short-form-18.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 17,
+    runtimeLabel: '00:17',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -318,8 +318,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: '6NHZH3e6bTY',
     localThumbnail: '/thumbnails/short-form-08.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 22,
+    runtimeLabel: '00:22',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -335,8 +335,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'EitLI2z5Y_g',
     localThumbnail: '/thumbnails/short-form-02.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 13,
+    runtimeLabel: '00:13',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -352,8 +352,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'yR-nGwK1a5g',
     localThumbnail: '/thumbnails/short-form-07.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 14,
+    runtimeLabel: '00:14',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -369,8 +369,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'njYoBVnkWqc',
     localThumbnail: '/thumbnails/short-form-21.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 21,
+    runtimeLabel: '00:21',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -386,8 +386,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'GMiaPFlKmE8',
     localThumbnail: '/thumbnails/short-form-29.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 7,
+    runtimeLabel: '00:07',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -403,8 +403,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'w0ebkPlqo70',
     localThumbnail: '/thumbnails/short-form-17.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 13,
+    runtimeLabel: '00:13',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -420,8 +420,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'kWRQzlBL9tM',
     localThumbnail: '/thumbnails/short-form-06.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 30,
+    runtimeLabel: '00:30',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -437,8 +437,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'RWXIqBZi6vA',
     localThumbnail: '/thumbnails/short-form-14.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 12,
+    runtimeLabel: '00:12',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -454,8 +454,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'V9oK5aBnaaA',
     localThumbnail: '/thumbnails/short-form-25.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 30,
+    runtimeLabel: '00:30',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -471,8 +471,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'Dpoe3MXksGg',
     localThumbnail: '/thumbnails/short-form-23.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 60,
+    runtimeLabel: '01:00',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -488,8 +488,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: '8XZaRfyhtlU',
     localThumbnail: '/thumbnails/short-form-13.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 12,
+    runtimeLabel: '00:12',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -505,8 +505,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'vN5b43w7mG0',
     localThumbnail: '/thumbnails/short-form-03.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 15,
+    runtimeLabel: '00:15',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -522,8 +522,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'dnXSWvL2DtA',
     localThumbnail: '/thumbnails/short-form-24.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 4,
+    runtimeLabel: '00:04',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -539,8 +539,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'Q6SETzK2OZM',
     localThumbnail: '/thumbnails/short-form-22.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 27,
+    runtimeLabel: '00:27',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -556,8 +556,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'RH5A7rcw0EI',
     localThumbnail: '/thumbnails/short-form-26.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 56,
+    runtimeLabel: '00:56',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -573,8 +573,8 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'wGoD8HBIqRo',
     localThumbnail: '/thumbnails/short-form-11.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 19,
+    runtimeLabel: '00:19',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
@@ -590,14 +590,17 @@ export const PORTFOLIO_ITEMS: PortfolioItem[] = [
     aspect: '9:16',
     youtubeId: 'd3w7nU2gC6Y',
     localThumbnail: '/thumbnails/short-form-28.webp',
-    previewDuration: 8,
-    runtimeLabel: '9:16',
+    previewDuration: 2,
+    runtimeLabel: '00:02',
     description:
       '트렌드를 반영해 직접 기획·출연·편집한 9:16 세로형 숏폼 프로젝트.',
     moreUrl: 'https://www.youtube.com/@biggam_couple/shorts',
     moreLabel: 'Shorts 더보기',
   },
 ];
+
+/** Maximum playback slice per clip on the master preview timeline (seconds). */
+export const MAX_TIMELINE_CLIP_SEC = 30;
 
 /** Builds sequential multi-track timeline clips for the selected category filter. */
 export function buildTimelineClips(
@@ -612,7 +615,8 @@ export function buildTimelineClips(
   let cursor = 0;
   const clips: TimelineClip[] = source.map((item) => {
     const track = TRACK_MAP[item.category];
-    const duration = Math.max(2, Number(item.previewDuration) || 8);
+    const rawDuration = Math.max(2, Number(item.previewDuration) || 8);
+    const duration = Math.min(rawDuration, MAX_TIMELINE_CLIP_SEC);
     const startSec = cursor;
     const endSec = cursor + duration;
     cursor = endSec;
