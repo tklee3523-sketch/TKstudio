@@ -5,13 +5,13 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    host: true,
+    host: '127.0.0.1',
     port: 5174,
     strictPort: true,
     allowedHosts: ['.ts.net'],
   },
   preview: {
-    host: true,
+    host: '127.0.0.1',
     port: 5174,
     strictPort: true,
     allowedHosts: ['.ts.net'],
