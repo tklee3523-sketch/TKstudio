@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Copy, Download, X } from 'lucide-react';
+import { Check, Copy, Download, Lock, ShieldCheck, X } from 'lucide-react';
 import { TRACKS } from '../data/portfolio';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import type { AdminAuthMode, StorageMode } from '../hooks/usePortfolioStore';
 import type {
   PortfolioItem,
   TrackCategory,
@@ -11,6 +12,7 @@ import type {
 import { extractYoutubeId, isYoutubeShortsUrl } from '../utils/youtube';
 
 export type AdminModalState =
+  | { type: 'auth' }
   | { type: 'add' }
   | { type: 'edit'; item: PortfolioItem }
   | { type: 'export'; json: string }
@@ -18,7 +20,12 @@ export type AdminModalState =
 
 interface AdminModalProps {
   state: AdminModalState;
+  storageMode: StorageMode;
+  adminMode: AdminAuthMode;
   onClose: () => void;
+  onAuthSuccess: () => void;
+  onSetupAdmin: (password: string) => Promise<void>;
+  onLoginAdmin: (password: string) => Promise<void>;
   onSaveAdd: (item: Omit<PortfolioItem, 'id'>) => void;
   onSaveEdit: (item: PortfolioItem) => void;
 }
@@ -32,6 +39,7 @@ const EMPTY_FORM = {
   aspect: '16:9' as VideoAspect,
   youtubeInput: '',
   localThumbnail: '',
+  previewStartSec: '0',
   previewDuration: '8',
   runtimeLabel: '16:9',
   description: '',
@@ -41,7 +49,12 @@ const EMPTY_FORM = {
 
 export function AdminModal({
   state,
+  storageMode,
+  adminMode,
   onClose,
+  onAuthSuccess,
+  onSetupAdmin,
+  onLoginAdmin,
   onSaveAdd,
   onSaveEdit,
 }: AdminModalProps) {
@@ -49,6 +62,9 @@ export function AdminModal({
   const titleId = useId();
   const youtubeErrorId = useId();
   const [form, setForm] = useState(EMPTY_FORM);
+  const [authPassword, setAuthPassword] = useState('');
+  const [authConfirmPassword, setAuthConfirmPassword] = useState('');
+  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -69,6 +85,7 @@ export function AdminModal({
         aspect: item.aspect,
         youtubeInput: item.youtubeId,
         localThumbnail: item.localThumbnail ?? '',
+        previewStartSec: String(item.previewStartSec ?? 0),
         previewDuration: String(item.previewDuration),
         runtimeLabel: item.runtimeLabel,
         description: item.description,
@@ -77,6 +94,10 @@ export function AdminModal({
       });
     } else if (state.type === 'add') {
       setForm(EMPTY_FORM);
+    } else if (state.type === 'auth') {
+      setAuthPassword('');
+      setAuthConfirmPassword('');
+      setIsAuthSubmitting(false);
     }
 
     setCopied(false);
@@ -111,21 +132,61 @@ export function AdminModal({
       youtubeInput: value,
       aspect: shorts ? '9:16' : prev.aspect,
       category: shorts ? 'short-form' : prev.category,
-      runtimeLabel: shorts && prev.runtimeLabel === '16:9' ? '9:16' : prev.runtimeLabel,
+      runtimeLabel:
+        shorts && prev.runtimeLabel === '16:9' ? '9:16' : prev.runtimeLabel,
     }));
+  };
+
+  const handleAuthSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = authPassword.trim();
+    if (!trimmed) {
+      setErrorMessage('관리자 비밀번호를 입력해 주세요.');
+      return;
+    }
+
+    if (adminMode === 'setup') {
+      if (trimmed.length < 6) {
+        setErrorMessage('비밀번호는 최소 6자 이상으로 설정해 주세요.');
+        return;
+      }
+      if (trimmed !== authConfirmPassword.trim()) {
+        setErrorMessage('비밀번호 확인이 일치하지 않습니다.');
+        return;
+      }
+    }
+
+    setIsAuthSubmitting(true);
+    setErrorMessage(null);
+    try {
+      if (adminMode === 'setup') {
+        await onSetupAdmin(trimmed);
+      } else {
+        await onLoginAdmin(trimmed);
+      }
+      onAuthSuccess();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : '인증 처리에 실패했습니다.',
+      );
+    } finally {
+      setIsAuthSubmitting(false);
+    }
   };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!state || state.type === 'export') return;
+    if (!state || state.type === 'export' || state.type === 'auth') return;
     if (!form.title.trim()) {
       setErrorMessage('프로젝트 제목을 입력해 주세요.');
       return;
     }
-    if (!parsedYoutubeId) {
+    if (!parsedYoutubeId || !/^[a-zA-Z0-9_-]{11}$/.test(parsedYoutubeId)) {
       setErrorMessage('유효한 YouTube URL 또는 11자리 영상 ID를 입력해 주세요.');
       return;
     }
+
+    const startSec = Math.max(0, Math.floor(Number(form.previewStartSec) || 0));
 
     const payload: Omit<PortfolioItem, 'id'> = {
       title: form.title.trim(),
@@ -136,7 +197,8 @@ export function AdminModal({
       aspect: form.aspect,
       youtubeId: parsedYoutubeId,
       localThumbnail: form.localThumbnail.trim() || undefined,
-      previewDuration: Math.max(2, Number(form.previewDuration) || 8),
+      previewStartSec: startSec > 0 ? startSec : undefined,
+      previewDuration: Math.max(2, Math.floor(Number(form.previewDuration) || 8)),
       runtimeLabel: form.runtimeLabel.trim() || form.aspect,
       description: form.description.trim(),
       moreUrl: form.moreUrl.trim() || undefined,
@@ -173,6 +235,22 @@ export function AdminModal({
     URL.revokeObjectURL(url);
   };
 
+  const modeBadge =
+    storageMode === 'server'
+      ? 'ADMIN MODE · SERVER API'
+      : 'LOCAL ADMIN MODE · localStorage';
+
+  const modalTitle =
+    state?.type === 'auth'
+      ? adminMode === 'setup'
+        ? 'Initial Admin Setup'
+        : 'Admin Sign In'
+      : state?.type === 'export'
+        ? 'Export Portfolio JSON'
+        : state?.type === 'edit'
+          ? 'Edit Project'
+          : 'Add New Project';
+
   return (
     <AnimatePresence>
       {state && (
@@ -195,23 +273,21 @@ export function AdminModal({
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={(event) => event.stopPropagation()}
-            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-white/15 bg-[#111113] shadow-2xl"
+            className={`flex max-h-[88vh] w-full flex-col overflow-hidden rounded-xl border border-white/15 bg-[#111113] shadow-2xl ${
+              state.type === 'auth' ? 'max-w-md' : 'max-w-2xl'
+            }`}
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-widest text-[#E5484D]">
-                  LOCAL ADMIN MODE · localStorage
+                  {modeBadge}
                 </p>
                 <h2
                   id={titleId}
                   className="font-display text-base font-semibold text-white"
                 >
-                  {state.type === 'export'
-                    ? 'Export Portfolio JSON'
-                    : state.type === 'edit'
-                      ? 'Edit Project'
-                      : 'Add New Project'}
+                  {modalTitle}
                 </h2>
               </div>
               <button
@@ -225,13 +301,107 @@ export function AdminModal({
             </div>
 
             {/* Body */}
-            {state.type === 'export' ? (
+            {state.type === 'auth' ? (
+              <form
+                onSubmit={(e) => void handleAuthSubmit(e)}
+                className="space-y-4 p-4 text-xs"
+              >
+                <div className="flex items-start gap-2.5 rounded-lg border border-white/10 bg-[#09090B] p-3 text-zinc-300">
+                  {adminMode === 'setup' ? (
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#E5484D]" />
+                  ) : (
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#E5484D]" />
+                  )}
+                  <p className="leading-relaxed text-zinc-400">
+                    {adminMode === 'setup'
+                      ? '아직 서버 관리자 비밀번호가 설정되지 않았습니다. 최초 1회 비밀번호를 등록하면 서버 API를 통해 안전하게 포트폴리오를 편집할 수 있습니다. (AI Studio Secrets에 ADMIN_PASSWORD가 설정되면 해당 값이 우선 적용됩니다.)'
+                      : '서버 관리자 비밀번호를 입력해 편집 모드를 활성화합니다.'}
+                  </p>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                    {adminMode === 'setup' ? 'New Admin Password *' : 'Admin Password *'}
+                  </span>
+                  <input
+                    type="password"
+                    required
+                    autoComplete={
+                      adminMode === 'setup' ? 'new-password' : 'current-password'
+                    }
+                    value={authPassword}
+                    onChange={(e) => {
+                      setAuthPassword(e.target.value);
+                      setErrorMessage(null);
+                    }}
+                    placeholder="6자 이상 비밀번호 입력"
+                    className="w-full rounded-md border border-white/12 bg-[#09090B] px-3 py-2 text-zinc-100 placeholder:text-zinc-600 focus:border-white/35 focus:outline-none"
+                  />
+                </label>
+
+                {adminMode === 'setup' && (
+                  <label className="block space-y-1">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                      Confirm Password *
+                    </span>
+                    <input
+                      type="password"
+                      required
+                      autoComplete="new-password"
+                      value={authConfirmPassword}
+                      onChange={(e) => {
+                        setAuthConfirmPassword(e.target.value);
+                        setErrorMessage(null);
+                      }}
+                      placeholder="비밀번호 재입력"
+                      className="w-full rounded-md border border-white/12 bg-[#09090B] px-3 py-2 text-zinc-100 placeholder:text-zinc-600 focus:border-white/35 focus:outline-none"
+                    />
+                  </label>
+                )}
+
+                {errorMessage && (
+                  <p
+                    role="alert"
+                    aria-live="assertive"
+                    className="rounded-md border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 font-mono text-[11px] text-[#E5484D]"
+                  >
+                    {errorMessage}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-md border border-white/12 bg-white/5 px-3.5 py-1.5 font-mono text-xs text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isAuthSubmitting}
+                    className="rounded-md bg-zinc-100 px-4 py-1.5 font-mono text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-50"
+                  >
+                    {isAuthSubmitting
+                      ? 'Verifying...'
+                      : adminMode === 'setup'
+                        ? 'Claim & Unlock'
+                        : 'Unlock Admin'}
+                  </button>
+                </div>
+              </form>
+            ) : state.type === 'export' ? (
               <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
                 <p className="text-xs text-zinc-400">
-                  현재 브라우저 <code className="font-mono text-zinc-200">localStorage</code>에
-                  저장된 포트폴리오 항목입니다. JSON을 복사하거나 다운로드해{' '}
-                  <code className="font-mono text-zinc-200">src/data/portfolio.ts</code>에
-                  반영할 수 있습니다.
+                  현재{' '}
+                  <code className="font-mono text-zinc-200">
+                    {storageMode === 'server' ? '/api/portfolio' : 'localStorage'}
+                  </code>
+                  에 반영된 포트폴리오 항목입니다. JSON을 복사하거나 다운로드해{' '}
+                  <code className="font-mono text-zinc-200">
+                    src/data/portfolio.ts
+                  </code>
+                  에 영구 반영할 수 있습니다.
                 </p>
                 <pre className="studio-scroll min-h-[260px] flex-1 overflow-auto rounded-lg border border-white/10 bg-[#09090B] p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
                   {state.json}
@@ -293,7 +463,10 @@ export function AdminModal({
                       </span>
                       {parsedYoutubeId && (
                         <span className="font-mono text-[10px] text-zinc-400">
-                          ID: <strong className="text-zinc-200">{parsedYoutubeId}</strong>
+                          ID:{' '}
+                          <strong className="text-zinc-200">
+                            {parsedYoutubeId}
+                          </strong>
                         </span>
                       )}
                     </div>
@@ -412,12 +585,50 @@ export function AdminModal({
 
                   <label className="space-y-1">
                     <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                      Timeline Preview (sec)
+                      Runtime Label
+                    </span>
+                    <input
+                      type="text"
+                      value={form.runtimeLabel}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          runtimeLabel: e.target.value,
+                        }))
+                      }
+                      placeholder="03:25 또는 00:30"
+                      className="w-full rounded-md border border-white/12 bg-[#09090B] px-3 py-2 font-mono text-zinc-100 placeholder:text-zinc-600 focus:border-white/35 focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                      Highlight Start (sec)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={86400}
+                      value={form.previewStartSec}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          previewStartSec: e.target.value,
+                        }))
+                      }
+                      placeholder="0"
+                      className="w-full rounded-md border border-white/12 bg-[#09090B] px-3 py-2 font-mono text-zinc-100 focus:border-white/35 focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                      Video Duration (sec)
                     </span>
                     <input
                       type="number"
                       min={2}
-                      max={60}
+                      max={86400}
                       value={form.previewDuration}
                       onChange={(e) =>
                         setForm((prev) => ({

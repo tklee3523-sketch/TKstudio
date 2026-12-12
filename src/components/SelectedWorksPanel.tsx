@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Pencil,
   Plus,
@@ -22,6 +24,7 @@ interface SelectedWorksPanelProps {
   onAddProject: () => void;
   onEditProject: (clip: TimelineClip) => void;
   onDeleteProject: (id: string) => void;
+  onMoveProject: (id: string, direction: -1 | 1) => void;
 }
 
 export function SelectedWorksPanel({
@@ -33,6 +36,7 @@ export function SelectedWorksPanel({
   onAddProject,
   onEditProject,
   onDeleteProject,
+  onMoveProject,
 }: SelectedWorksPanelProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const activeTrack =
@@ -179,6 +183,32 @@ export function SelectedWorksPanel({
                   <div className="flex shrink-0 items-center gap-1">
                     {isAdmin && (
                       <>
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onMoveProject(clip.id, -1);
+                          }}
+                          aria-label={`Move ${clip.title} up`}
+                          title="Move up"
+                          className="flex h-7 w-6 items-center justify-center rounded-md border border-white/10 bg-[#18181B] text-zinc-400 transition-colors hover:border-white/30 hover:text-white disabled:pointer-events-none disabled:opacity-30"
+                        >
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === clips.length - 1}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onMoveProject(clip.id, 1);
+                          }}
+                          aria-label={`Move ${clip.title} down`}
+                          title="Move down"
+                          className="flex h-7 w-6 items-center justify-center rounded-md border border-white/10 bg-[#18181B] text-zinc-400 transition-colors hover:border-white/30 hover:text-white disabled:pointer-events-none disabled:opacity-30"
+                        >
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={(event) => {

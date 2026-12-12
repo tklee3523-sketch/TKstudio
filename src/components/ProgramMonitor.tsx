@@ -33,7 +33,6 @@ interface ProgramMonitorProps {
   canNextClip: boolean;
   isPrevRestart: boolean;
   restartSignal: number;
-  seekSignal: number;
   onSeekTime: (timeSec: number) => void;
   onSetPlaying: (playing: boolean) => void;
   onTogglePlay: () => void;
@@ -58,7 +57,6 @@ export function ProgramMonitor({
   canNextClip,
   isPrevRestart,
   restartSignal,
-  seekSignal,
   onSeekTime,
   onSetPlaying,
   onTogglePlay,
@@ -213,7 +211,7 @@ export function ProgramMonitor({
     [clearHideTimer, scheduleHideOverlay],
   );
 
-  // Persist overlay when paused; hold briefly through native YouTube fade-out when resuming
+  // Persist thumbnail & overlay when paused; hold briefly through native YouTube fade-out when resuming
   useEffect(() => {
     const resumed = !prevIsPlayingRef.current && isPlaying;
     prevIsPlayingRef.current = isPlaying;
@@ -222,6 +220,7 @@ export function ProgramMonitor({
       awaitingPlayConfirmRef.current = false;
       clearIframeRevealTimer();
       clearHideTimer();
+      setIsIframeVisible(false);
       setIsOverlayVisible(true);
       return;
     }
@@ -274,7 +273,7 @@ export function ProgramMonitor({
     };
   }, [clearHideTimer, clearIframeRevealTimer, stopHandshake]);
 
-  // Debounce YouTube iframe mounting slightly so rapid timeline clicks/scrubbing stay smooth.
+  // Debounce YouTube iframe mounting slightly so rapid playlist clicks stay smooth.
   const [debouncedClipId, setDebouncedClipId] = useState<string | null>(
     activeClip?.id ?? null,
   );
@@ -314,9 +313,11 @@ export function ProgramMonitor({
     );
 
     const handleStageSingleTap = useCallback(() => {
-      onTogglePlay();
-      showOverlay(IDLE_HIDE_MS);
-    }, [onTogglePlay, showOverlay]);
+      const clip = activeClipRef.current;
+      if (!clip) return;
+      exitFullscreen();
+      onOpenModal(clip);
+    }, [exitFullscreen, onOpenModal]);
 
     const {
       seekFeedback,
@@ -412,26 +413,6 @@ export function ProgramMonitor({
     }
   }, [restartSignal, extendNativeCover, showOverlay]);
 
-  // Sync timeline-initiated seek/scrub position directly into the YouTube preview player
-  useEffect(() => {
-    if (seekSignal === 0) return;
-    const clip = activeClipRef.current;
-    if (!clip) return;
-    const baseStartSec = clip.previewStartSec ?? 0;
-    const clipDuration = Math.max(0.5, clip.endSec - clip.startSec);
-    const localOffset = Math.min(
-      Math.max(0, currentTimeRef.current - clip.startSec),
-      Math.max(0, clipDuration - 0.1),
-    );
-    const videoTarget = baseStartSec + localOffset;
-    const now = performance.now();
-    youtubeTimeRef.current = videoTarget;
-    lastYoutubeInfoAtRef.current = now;
-    lastCommandAtRef.current = now;
-    sendYoutubeCommand(iframeRef.current, 'seekTo', [videoTarget, true]);
-    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [videoTarget, true]);
-  }, [seekSignal]);
-
   const handleBgIframeLoad = useCallback(() => {
     const bgIframe = bgIframeRef.current;
     if (!bgIframe) return;
@@ -525,6 +506,13 @@ export function ProgramMonitor({
         performance.now() - lastCommandAtRef.current < EXTERNAL_SYNC_GUARD_MS;
 
       if (state === 1) {
+        if (!isPlayingRef.current) {
+          clearIframeRevealTimer();
+          setIsIframeVisible(false);
+          syncYoutubePlayback(false);
+          return;
+        }
+
         const isInitialStart = !hasStartedRef.current;
         const resumedFromPause =
           hasStartedRef.current &&
@@ -573,19 +561,15 @@ export function ProgramMonitor({
             }
           }
         }
-
-        if (!withinCommandGuard && !isPlayingRef.current) {
-          lastSyncedFromYoutubeRef.current = true;
-          onSetPlaying(true);
-        }
       } else if (state === 3 || state === -1 || state === 5) {
-        if (!hasStartedRef.current) {
+        if (!hasStartedRef.current || !isPlayingRef.current) {
           clearIframeRevealTimer();
           setIsIframeVisible(false);
         }
       } else if (state === 2) {
         clearIframeRevealTimer();
         clearHideTimer();
+        setIsIframeVisible(false);
         setIsOverlayVisible(true);
         if (
           !withinCommandGuard &&
@@ -617,7 +601,7 @@ export function ProgramMonitor({
     syncYoutubePlayback,
   ]);
 
-  // Push app-initiated play/pause changes (overlay, Space/K, transport deck, timeline) to YouTube
+  // Push app-initiated play/pause changes (Space/K, transport deck, modal open/close) to YouTube
   useEffect(() => {
     if (lastSyncedFromYoutubeRef.current === isPlaying) {
       lastSyncedFromYoutubeRef.current = null;
@@ -699,7 +683,7 @@ export function ProgramMonitor({
         </div>
       </div>
 
-      {/* Main Viewport: Custom Controller Overlay covering native YouTube center control */}
+      {/* Main Viewport: Muted Auto-Preview; click stage to play from 0:00 with sound */}
       <div
         ref={playerStageRef}
         role="region"
@@ -728,7 +712,10 @@ export function ProgramMonitor({
           isKeyboardFocusRef.current = false;
           if (!isPointerInsideRef.current && !isHoveringControlsRef.current) {
             hideOverlayRespectingNativeCover();
-          } else if (isPlayingRef.current && !isHoveringControlsRef.current) {
+          } else if (
+            isPlayingRef.current &&
+            !isHoveringControlsRef.current
+          ) {
             scheduleHideOverlay(IDLE_HIDE_MS);
           }
         }}
@@ -744,8 +731,8 @@ export function ProgramMonitor({
             event.target === event.currentTarget
           ) {
             event.preventDefault();
-            onTogglePlay();
-            showOverlay(IDLE_HIDE_MS);
+            exitFullscreen();
+            onOpenModal(activeClip);
             return;
           }
           if (event.key.toLowerCase() === 'f') {
@@ -896,6 +883,15 @@ export function ProgramMonitor({
         {/* Double-tap / double-click ±5s seek visual feedback */}
         <SeekFeedbackOverlay feedback={seekFeedback} />
 
+        {/* Subtle bottom-left sound-play cue when hovering or paused */}
+        <div
+          className={`pointer-events-none absolute bottom-3 left-3 z-30 hidden rounded bg-black/55 px-2 py-1 font-mono text-[10px] text-zinc-200 backdrop-blur-md transition-opacity duration-200 sm:inline-flex ${
+            overlayShown ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          클릭 시 처음부터 사운드 재생
+        </div>
+
         {/* Bottom-right Controls: Standalone Sound Player + Fullscreen (always visible) */}
         <div
           onPointerEnter={(event) => {
@@ -922,7 +918,7 @@ export function ProgramMonitor({
               onOpenModal(activeClip);
             }}
             aria-label={`Open ${activeClip.title} with sound`}
-            title="단독 플레이어로 보기"
+            title="처음부터 사운드로 보기"
             className="flex h-9 w-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 active:scale-95"
           >
             <SquarePlay className="h-4 w-4" />
@@ -971,7 +967,7 @@ export function ProgramMonitor({
           <h1 className="studio-monitor-title truncate font-display text-base font-semibold tracking-tight text-white sm:text-lg">
             {activeClip.title}
           </h1>
-          <p className="studio-monitor-desc line-clamp-1 text-xs text-zinc-400">
+          <p className="studio-monitor-desc text-xs leading-relaxed text-zinc-400">
             {activeClip.description}
           </p>
         </div>
@@ -1000,7 +996,7 @@ export function ProgramMonitor({
               onClick={onTogglePlay}
               aria-pressed={isPlaying}
               aria-label={
-                isPlaying ? 'Pause timeline (Space)' : 'Play timeline (Space)'
+                isPlaying ? 'Pause preview (Space)' : 'Play preview (Space)'
               }
               title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
               className="flex h-8 w-8 items-center justify-center rounded-md border border-white/15 bg-zinc-100 text-zinc-950 transition-colors hover:bg-white active:scale-95"

@@ -20,3 +20,8 @@ generated
 *.njsproj
 *.sln
 *.sw?
+
+# Runtime & Secrets
+.env
+data/
+

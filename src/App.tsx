@@ -10,7 +10,6 @@ import { AdminModal, type AdminModalState } from './components/AdminModal';
 import { Header } from './components/Header';
 import { ProgramMonitor } from './components/ProgramMonitor';
 import { SelectedWorksPanel } from './components/SelectedWorksPanel';
-import { Timeline } from './components/Timeline';
 import { VideoModal } from './components/VideoModal';
 import { buildTimelineClips } from './data/portfolio';
 import { usePortfolioStore } from './hooks/usePortfolioStore';
@@ -23,9 +22,19 @@ export function App() {
   const {
     items,
     isCustomized,
+    storageMode,
+    adminMode,
+    adminEnabled,
+    isAuthenticated,
+    syncError,
+    clearSyncError,
+    setupAdmin,
+    loginAdmin,
+    logoutAdmin,
     addItem,
     updateItem,
     deleteItem,
+    moveItem,
     resetItems,
     exportJson,
   } = usePortfolioStore();
@@ -41,7 +50,6 @@ export function App() {
     () => new Set(),
   );
   const [restartSignal, setRestartSignal] = useState(0);
-  const [seekSignal, setSeekSignal] = useState(0);
 
   const wasPlayingBeforeModalRef = useRef(true);
 
@@ -131,7 +139,7 @@ export function App() {
     activeClips.length > 1 && (modalClipIndex > 0 || hasViewedLastClip);
   const canNextModalClip = activeClips.length > 1;
 
-  // Continuous timeline playhead clock (skips disabled tracks when a single track is soloed)
+  // Continuous playhead clock (advances across clips in the active track)
   useEffect(() => {
     if (!isPlaying || modalClip || adminModal || activeClips.length === 0) {
       return;
@@ -165,6 +173,7 @@ export function App() {
     (category: PortfolioCategory) => {
       setActiveCategory(category);
       if (category === 'all') {
+        setIsPlaying(true);
         return;
       }
       const targetClips = allClips.filter((clip) => clip.category === category);
@@ -183,43 +192,6 @@ export function App() {
     [allClips],
   );
 
-  const handleSeek = useCallback(
-    (timeSec: number) => {
-      if (activeClips.length === 0) return;
-      const clamped = Math.min(
-        Math.max(0, timeSec),
-        Math.max(0, totalDuration - 0.01),
-      );
-
-      // If seeking within an enabled clip, jump directly there;
-      // otherwise snap to the nearest enabled clip when a track is soloed.
-      const directClip = activeClips.find(
-        (clip) => clamped >= clip.startSec && clamped < clip.endSec,
-      );
-
-      if (directClip) {
-        setCurrentTime(clamped);
-      } else {
-        let nearest = activeClips[0];
-        let minDist = Infinity;
-        for (const clip of activeClips) {
-          const dist = Math.min(
-            Math.abs(clamped - clip.startSec),
-            Math.abs(clamped - clip.endSec),
-          );
-          if (dist < minDist) {
-            minDist = dist;
-            nearest = clip;
-          }
-        }
-        setCurrentTime(nearest.startSec + 0.01);
-      }
-      setSeekSignal((prev) => prev + 1);
-      setIsPlaying(true);
-    },
-    [activeClips, totalDuration],
-  );
-
   const handleMonitorSeekTime = useCallback(
     (timeSec: number) => {
       const clamped = Math.min(
@@ -235,24 +207,6 @@ export function App() {
     setCurrentTime(clip.startSec + 0.01);
     setIsPlaying(true);
   }, []);
-
-  const handleActivateClip = useCallback(
-    (clip: TimelineClip, timeSec?: number) => {
-      if (activeCategory !== 'all' && activeCategory !== clip.category) {
-        setActiveCategory(clip.category);
-      }
-      const targetTime =
-        typeof timeSec === 'number' &&
-        timeSec >= clip.startSec &&
-        timeSec < clip.endSec
-          ? timeSec
-          : clip.startSec + 0.01;
-      setCurrentTime(targetTime);
-      setSeekSignal((prev) => prev + 1);
-      setIsPlaying(true);
-    },
-    [activeCategory],
-  );
 
   const handleShuttle = useCallback(
     (direction: -1 | 1) => {
@@ -320,6 +274,7 @@ export function App() {
   const handleOpenModal = useCallback(
     (clip: TimelineClip) => {
       wasPlayingBeforeModalRef.current = isPlaying;
+      setIsPlaying(false);
       setCurrentTime(clip.startSec + 0.01);
       setModalClip(clip);
     },
@@ -342,12 +297,40 @@ export function App() {
     [deleteItem],
   );
 
+  const handleMoveProject = useCallback(
+    (id: string, direction: -1 | 1) => {
+      moveItem(id, direction, activeCategory);
+    },
+    [moveItem, activeCategory],
+  );
+
+  const toggleAdmin = useCallback(() => {
+    if (!adminEnabled) return;
+
+    if (isAdmin) {
+      setIsAdmin(false);
+      setAdminModal(null);
+      if (storageMode === 'server') {
+        logoutAdmin();
+      }
+      return;
+    }
+
+    if (storageMode === 'server' && !isAuthenticated) {
+      setAdminModal({ type: 'auth' });
+      return;
+    }
+
+    setIsAdmin(true);
+  }, [adminEnabled, isAdmin, storageMode, isAuthenticated, logoutAdmin]);
+
   // NLE Keyboard Shortcuts: Space / K (Play/Pause), J (Prev), L (Next), Ctrl/Cmd+Shift+A (Admin)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'a') {
+        if (!adminEnabled) return;
         event.preventDefault();
-        setIsAdmin((prev) => !prev);
+        toggleAdmin();
         return;
       }
 
@@ -384,7 +367,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [modalClip, adminModal, handleShuttle]);
+  }, [modalClip, adminModal, handleShuttle, adminEnabled, toggleAdmin]);
 
   return (
     <div
@@ -422,7 +405,7 @@ export function App() {
           </p>
         </div>
 
-        {/* Local Admin Mode Bar (visible only when toggled on) */}
+        {/* Admin Mode Bar (visible only when toggled on) */}
         <AnimatePresence>
           {isAdmin && (
             <motion.div
@@ -433,12 +416,33 @@ export function App() {
               className="overflow-hidden"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5484D]/35 bg-[#141012] px-3.5 py-2 font-mono text-[11px]">
-                <div className="flex items-center gap-2 text-zinc-200">
+                <div className="flex flex-wrap items-center gap-2 text-zinc-200">
                   <span className="h-2 w-2 rounded-full bg-[#E5484D]" />
-                  <span>LOCAL ADMIN MODE</span>
+                  <span>
+                    {storageMode === 'server'
+                      ? 'ADMIN MODE · SERVER SYNC'
+                      : 'LOCAL ADMIN MODE'}
+                  </span>
                   {isCustomized && (
                     <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                      localStorage active
+                      {storageMode === 'server'
+                        ? 'server saved'
+                        : 'localStorage active'}
+                    </span>
+                  )}
+                  {syncError && (
+                    <span
+                      role="alert"
+                      className="inline-flex items-center gap-1.5 rounded bg-[#E5484D]/20 px-2 py-0.5 text-[10px] text-[#E5484D]"
+                    >
+                      {syncError}
+                      <button
+                        type="button"
+                        onClick={clearSyncError}
+                        className="underline hover:text-white"
+                      >
+                        닫기
+                      </button>
                     </span>
                   )}
                 </div>
@@ -474,10 +478,10 @@ export function App() {
                   )}
                   <button
                     type="button"
-                    onClick={() => setIsAdmin(false)}
+                    onClick={toggleAdmin}
                     className="rounded border border-white/10 px-2.5 py-1 text-zinc-400 transition-colors hover:text-white"
                   >
-                    Exit
+                    {storageMode === 'server' ? 'Sign Out' : 'Exit'}
                   </button>
                 </div>
               </div>
@@ -486,7 +490,7 @@ export function App() {
         </AnimatePresence>
 
         {/* Responsive Studio Workspace:
-            Left = Program Monitor + 4-Track Timeline
+            Left = Program Monitor
             Right (Wide Desktop & Mobile Landscape) / Bottom (Portrait & Narrow) = Selected Works */}
         <div className="studio-workspace">
           <div className="studio-main-col">
@@ -499,24 +503,11 @@ export function App() {
               canNextClip={canNextClip}
               isPrevRestart={isPastPreviewRestart}
               restartSignal={restartSignal}
-              seekSignal={seekSignal}
               onSeekTime={handleMonitorSeekTime}
               onSetPlaying={setIsPlaying}
               onTogglePlay={() => setIsPlaying((prev) => !prev)}
               onPrevClip={() => handleShuttle(-1)}
               onNextClip={() => handleShuttle(1)}
-              onOpenModal={handleOpenModal}
-            />
-
-            <Timeline
-              clips={allClips}
-              totalDuration={totalDuration}
-              currentTime={currentTime}
-              activeClipId={activeClip?.id ?? null}
-              activeCategory={activeCategory}
-              onSelectCategory={handleSelectCategory}
-              onActivateClip={handleActivateClip}
-              onSeek={handleSeek}
               onOpenModal={handleOpenModal}
             />
           </div>
@@ -533,6 +524,7 @@ export function App() {
                 setAdminModal({ type: 'edit', item: clip })
               }
               onDeleteProject={handleDeleteProject}
+              onMoveProject={handleMoveProject}
             />
           </div>
         </div>
@@ -577,20 +569,22 @@ export function App() {
                 <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
               </svg>
             </a>
-            <button
-              type="button"
-              onClick={() => setIsAdmin((prev) => !prev)}
-              aria-pressed={isAdmin}
-              aria-label="Local Admin Mode"
-              title="Local Admin Mode (Ctrl/Cmd + Shift + A)"
-              className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
-                isAdmin
-                  ? 'bg-[#E5484D]/15 text-[#E5484D]'
-                  : 'text-zinc-600 hover:text-zinc-300'
-              }`}
-            >
-              <SlidersHorizontal className="h-2.5 w-2.5" />
-            </button>
+            {adminEnabled && (
+              <button
+                type="button"
+                onClick={toggleAdmin}
+                aria-pressed={isAdmin}
+                aria-label="Admin Mode"
+                title="Admin Mode (Ctrl/Cmd + Shift + A)"
+                className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+                  isAdmin
+                    ? 'bg-[#E5484D]/15 text-[#E5484D]'
+                    : 'text-zinc-600 hover:text-zinc-300'
+                }`}
+              >
+                <SlidersHorizontal className="h-2.5 w-2.5" />
+              </button>
+            )}
           </div>
         </div>
       </footer>
@@ -605,7 +599,15 @@ export function App() {
       />
       <AdminModal
         state={adminModal}
+        storageMode={storageMode}
+        adminMode={adminMode}
         onClose={handleCloseAdminModal}
+        onAuthSuccess={() => {
+          setIsAdmin(true);
+          setAdminModal(null);
+        }}
+        onSetupAdmin={setupAdmin}
+        onLoginAdmin={loginAdmin}
         onSaveAdd={addItem}
         onSaveEdit={updateItem}
       />
