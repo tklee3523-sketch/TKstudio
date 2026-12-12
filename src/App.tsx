@@ -1,639 +1,616 @@
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Clapperboard, 
-  Tv, 
-  Heart, 
-  Layers, 
-  Play, 
-  ExternalLink, 
-  Zap,
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Code2,
   Plus,
-  Trash2,
-  Copy,
-  Check,
-  Instagram,
-  Film
+  RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AdminModal, type AdminModalState } from './components/AdminModal';
+import { Header } from './components/Header';
+import { ProgramMonitor } from './components/ProgramMonitor';
+import { SelectedWorksPanel } from './components/SelectedWorksPanel';
+import { Timeline } from './components/Timeline';
+import { VideoModal } from './components/VideoModal';
+import { buildTimelineClips } from './data/portfolio';
+import { usePortfolioStore } from './hooks/usePortfolioStore';
+import type {
+  PortfolioCategory,
+  TimelineClip,
+} from './types/portfolio';
 
-// Types
-interface Project {
-  id: string;
-  title: string;
-  category: 'journalist' | 'creative' | 'motion' | 'solo';
-  description: string;
-  thumbnail: string;
-  link: string;
-  tags: string[];
-}
+export function App() {
+  const {
+    items,
+    isCustomized,
+    addItem,
+    updateItem,
+    deleteItem,
+    resetItems,
+    exportJson,
+  } = usePortfolioStore();
 
-const STORAGE_KEY = 'portfolio_projects_v13';
+  const [activeCategory, setActiveCategory] =
+    useState<PortfolioCategory>('all');
+  const [currentTime, setCurrentTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [modalClip, setModalClip] = useState<TimelineClip | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminModal, setAdminModal] = useState<AdminModalState>(null);
+  const [viewedClipIds, setViewedClipIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [restartSignal, setRestartSignal] = useState(0);
+  const [seekSignal, setSeekSignal] = useState(0);
 
-const getYouTubeId = (url: string) => {
-  const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
-  const match = url.match(regExp);
-  return (match && match[2].length === 11) ? match[2] : null;
-};
+  const wasPlayingBeforeModalRef = useRef(true);
 
-const getThumbnailUrl = (project: Project) => {
-  // If thumbnail is already a specific custom image (not youtube generated), use it
-  if (project.thumbnail && !project.thumbnail.includes('ytimg.com') && !project.thumbnail.includes('googleusercontent.com')) {
-    return project.thumbnail;
-  }
-  
-  const videoId = getYouTubeId(project.link);
-  if (videoId) {
-    // Official YouTube thumbnail URLs are more stable
-    return `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
-  }
-  return project.thumbnail;
-};
+  // Keep all clips at their fixed master timeline positions regardless of category filter
+  const { clips: allClips, totalDuration } = useMemo(
+    () => buildTimelineClips('all', items),
+    [items],
+  );
 
-const DEFAULT_PROJECTS: Project[] = [
-  {
-    "id": "s1",
-    "title": "기획·촬영·편집 단독 진행",
-    "category": "solo",
-    "description": "",
-    "thumbnail": "/assets/aistudio/_____________11a110c5.png",
-    "link": "https://youtu.be/nP6Vxgnw_JM?si=1LgZCVtj2N_-jddc",
-    "tags": []
-  },
-  {
-    "id": "c1",
-    "title": "직접 출연하는\n맛집 리뷰 영상",
-    "category": "creative",
-    "description": "",
-    "thumbnail": "/assets/aistudio/_DF328C69-4B63-4E88-B681-4285651AED33__66e25661.png",
-    "link": "https://youtube.com/shorts/2gHBoqwmkmM?si=meHIganLjXkFlIc1",
-    "tags": []
-  },
-  {
-    "id": "p1",
-    "title": "협업없이 촬영/취재/편집",
-    "category": "journalist",
-    "description": "",
-    "thumbnail": "https://img.youtube.com/vi/-7dyDPKh2pc/hqdefault.jpg",
-    "link": "https://youtu.be/-7dyDPKh2pc?si=CG9NqKPzkK6kTLoc",
-    "tags": []
-  },
-  {
-    "id": "m1",
-    "title": "현업으로 하고있는\n교육영상 포트폴리오",
-    "category": "motion",
-    "description": "",
-    "thumbnail": "https://img.youtube.com/vi/VMWF5mPE1m4/hqdefault.jpg",
-    "link": "https://youtu.be/VMWF5mPE1m4?si=iBzXfHuGUvR7Csq4",
-    "tags": []
-  }
-];
+  // Enabled clips for the currently selected track (or all tracks)
+  const activeClips = useMemo(
+    () =>
+      activeCategory === 'all'
+        ? allClips
+        : allClips.filter((clip) => clip.category === activeCategory),
+    [allClips, activeCategory],
+  );
 
-const SectionHeader = ({ 
-  icon: Icon, 
-  title, 
-  subtitle, 
-  colorClass 
-}: { 
-  icon: any, 
-  title: string, 
-  subtitle: string, 
-  colorClass: string
-}) => (
-  <div className="mb-12 flex flex-col items-center text-center">
-    <div className="flex items-center gap-3 mb-4">
-      <div className={`p-2 rounded-lg ${colorClass} bg-opacity-20`}>
-        <Icon className={`w-6 h-6 ${colorClass.replace('bg-', 'text-')}`} />
-      </div>
-      <h2 className="text-3xl font-display font-semibold tracking-tight">{title}</h2>
-    </div>
-    <p className="text-zinc-400 max-w-2xl leading-relaxed mx-auto">{subtitle}</p>
-  </div>
-);
+  // Keep currentTime aligned to an enabled clip when items or activeCategory change
+  useEffect(() => {
+    if (activeClips.length === 0) return;
+    setCurrentTime((prev) => {
+      const inEnabled = activeClips.some(
+        (clip) => prev >= clip.startSec && prev < clip.endSec,
+      );
+      return inEnabled ? prev : activeClips[0].startSec + 0.01;
+    });
+  }, [activeClips]);
 
-const ProjectCard = ({ 
-  project, 
-  isAdmin,
-  onEdit,
-  onDelete
-}: { 
-  project: Project, 
-  isAdmin: boolean,
-  onEdit: () => void,
-  onDelete: () => void
-}) => {
-  const [isHovered, setIsHovered] = useState(false);
+  // Derive active clip from current playhead position among enabled clips
+  const activeClip = useMemo<TimelineClip | null>(() => {
+    if (activeClips.length === 0) return null;
+    const found = activeClips.find(
+      (clip) => currentTime >= clip.startSec && currentTime < clip.endSec,
+    );
+    return found ?? activeClips[0];
+  }, [activeClips, currentTime]);
 
-  const cardInner = (
-    <>
-      <div className={`${project.category === 'creative' ? 'aspect-[9/16]' : 'aspect-video'} relative overflow-hidden bg-zinc-900`}>
-        <img 
-          src={getThumbnailUrl(project)} 
-          alt={project.title}
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-          onError={(e) => {
-            const target = e.target as HTMLImageElement;
-            // Fallback to a placeholder if the image fails to load
-            target.src = 'https://images.unsplash.com/photo-1492724441997-5dc865305da7?auto=format&fit=crop&q=80&w=800';
-          }}
-        />
-        <div className="absolute inset-0 bg-linear-to-t from-[#0a0a0a] via-transparent to-transparent opacity-60" />
-        
+  // Record viewed clips whenever activeClip or modalClip changes
+  useEffect(() => {
+    const idsToMark = [activeClip?.id, modalClip?.id].filter(
+      (id): id is string => Boolean(id),
+    );
+    if (idsToMark.length === 0) return;
+    setViewedClipIds((prev) => {
+      if (idsToMark.every((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of idsToMark) {
+        next.add(id);
+      }
+      return next;
+    });
+  }, [activeClip?.id, modalClip?.id]);
+
+  const activeClipIndex = useMemo(() => {
+    if (!activeClip) return -1;
+    return activeClips.findIndex((clip) => clip.id === activeClip.id);
+  }, [activeClips, activeClip]);
+
+  const lastActiveClipId =
+    activeClips.length > 0 ? activeClips[activeClips.length - 1].id : null;
+  const hasViewedLastClip = Boolean(
+    lastActiveClipId && viewedClipIds.has(lastActiveClipId),
+  );
+
+  const activeClipDuration = activeClip
+    ? Math.max(0.001, activeClip.endSec - activeClip.startSec)
+    : 0;
+  const activeClipElapsed = activeClip
+    ? Math.max(0, currentTime - activeClip.startSec)
+    : 0;
+  const previewRestartThreshold = Math.min(3, activeClipDuration / 2);
+  const isPastPreviewRestart =
+    Boolean(activeClip) && activeClipElapsed >= previewRestartThreshold;
+
+  const canGoPrevPreviewClip =
+    activeClips.length > 1 && (activeClipIndex > 0 || hasViewedLastClip);
+  const canPrevClip = isPastPreviewRestart || canGoPrevPreviewClip;
+  const canNextClip = activeClips.length > 1;
+
+  const modalClipIndex = useMemo(() => {
+    if (!modalClip) return -1;
+    return activeClips.findIndex((clip) => clip.id === modalClip.id);
+  }, [activeClips, modalClip]);
+
+  const canGoPrevModalClip =
+    activeClips.length > 1 && (modalClipIndex > 0 || hasViewedLastClip);
+  const canNextModalClip = activeClips.length > 1;
+
+  // Continuous timeline playhead clock (skips disabled tracks when a single track is soloed)
+  useEffect(() => {
+    if (!isPlaying || modalClip || adminModal || activeClips.length === 0) {
+      return;
+    }
+
+    let frameId = 0;
+    let lastTs = performance.now();
+
+    const tick = (now: number) => {
+      const deltaSec = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      setCurrentTime((prev) => {
+        const next = prev + deltaSec;
+        const insideActive = activeClips.some(
+          (clip) => next >= clip.startSec && next < clip.endSec,
+        );
+        if (insideActive) {
+          return next;
+        }
+        const upcoming = activeClips.find((clip) => clip.startSec >= next - 0.001);
+        return (upcoming ?? activeClips[0]).startSec + 0.001;
+      });
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isPlaying, modalClip, adminModal, activeClips]);
+
+  const handleSelectCategory = useCallback(
+    (category: PortfolioCategory) => {
+      setActiveCategory(category);
+      if (category === 'all') {
+        return;
+      }
+      const targetClips = allClips.filter((clip) => clip.category === category);
+      if (targetClips.length > 0) {
+        setCurrentTime((prev) => {
+          const alreadyInTrack = targetClips.some(
+            (clip) => prev >= clip.startSec && prev < clip.endSec,
+          );
+          return alreadyInTrack ? prev : targetClips[0].startSec + 0.01;
+        });
+        setIsPlaying(true);
+      } else {
+        setCurrentTime(0);
+      }
+    },
+    [allClips],
+  );
+
+  const handleSeek = useCallback(
+    (timeSec: number) => {
+      if (activeClips.length === 0) return;
+      const clamped = Math.min(
+        Math.max(0, timeSec),
+        Math.max(0, totalDuration - 0.01),
+      );
+
+      // If seeking within an enabled clip, jump directly there;
+      // otherwise snap to the nearest enabled clip when a track is soloed.
+      const directClip = activeClips.find(
+        (clip) => clamped >= clip.startSec && clamped < clip.endSec,
+      );
+
+      if (directClip) {
+        setCurrentTime(clamped);
+      } else {
+        let nearest = activeClips[0];
+        let minDist = Infinity;
+        for (const clip of activeClips) {
+          const dist = Math.min(
+            Math.abs(clamped - clip.startSec),
+            Math.abs(clamped - clip.endSec),
+          );
+          if (dist < minDist) {
+            minDist = dist;
+            nearest = clip;
+          }
+        }
+        setCurrentTime(nearest.startSec + 0.01);
+      }
+      setSeekSignal((prev) => prev + 1);
+      setIsPlaying(true);
+    },
+    [activeClips, totalDuration],
+  );
+
+  const handleMonitorSeekTime = useCallback(
+    (timeSec: number) => {
+      const clamped = Math.min(
+        Math.max(0, timeSec),
+        Math.max(0, totalDuration - 0.01),
+      );
+      setCurrentTime(clamped);
+    },
+    [totalDuration],
+  );
+
+  const handleSelectClip = useCallback((clip: TimelineClip) => {
+    setCurrentTime(clip.startSec + 0.01);
+    setIsPlaying(true);
+  }, []);
+
+  const handleActivateClip = useCallback(
+    (clip: TimelineClip, timeSec?: number) => {
+      if (activeCategory !== 'all' && activeCategory !== clip.category) {
+        setActiveCategory(clip.category);
+      }
+      const targetTime =
+        typeof timeSec === 'number' &&
+        timeSec >= clip.startSec &&
+        timeSec < clip.endSec
+          ? timeSec
+          : clip.startSec + 0.01;
+      setCurrentTime(targetTime);
+      setSeekSignal((prev) => prev + 1);
+      setIsPlaying(true);
+    },
+    [activeCategory],
+  );
+
+  const handleShuttle = useCallback(
+    (direction: -1 | 1) => {
+      if (activeClipIndex < 0 || !activeClip) return;
+
+      if (direction === -1) {
+        if (isPastPreviewRestart) {
+          setCurrentTime(activeClip.startSec + 0.01);
+          setRestartSignal((prev) => prev + 1);
+          setIsPlaying(true);
+          return;
+        }
+        if (activeClipIndex > 0) {
+          setCurrentTime(activeClips[activeClipIndex - 1].startSec + 0.01);
+          setIsPlaying(true);
+          return;
+        }
+        if (activeClips.length > 1 && hasViewedLastClip) {
+          setCurrentTime(activeClips[activeClips.length - 1].startSec + 0.01);
+          setIsPlaying(true);
+        }
+        return;
+      }
+
+      if (activeClips.length <= 1) return;
+      const nextIndex = (activeClipIndex + 1) % activeClips.length;
+      setCurrentTime(activeClips[nextIndex].startSec + 0.01);
+      setIsPlaying(true);
+    },
+    [
+      activeClips,
+      activeClip,
+      activeClipIndex,
+      isPastPreviewRestart,
+      hasViewedLastClip,
+    ],
+  );
+
+  const handleModalShuttle = useCallback(
+    (direction: -1 | 1) => {
+      if (modalClipIndex < 0 || activeClips.length <= 1) return;
+
+      if (direction === -1) {
+        let prevIndex = -1;
+        if (modalClipIndex > 0) {
+          prevIndex = modalClipIndex - 1;
+        } else if (hasViewedLastClip) {
+          prevIndex = activeClips.length - 1;
+        }
+        if (prevIndex < 0) return;
+        const prevClip = activeClips[prevIndex];
+        setCurrentTime(prevClip.startSec + 0.01);
+        setModalClip(prevClip);
+        return;
+      }
+
+      const nextIndex = (modalClipIndex + 1) % activeClips.length;
+      const nextClip = activeClips[nextIndex];
+      setCurrentTime(nextClip.startSec + 0.01);
+      setModalClip(nextClip);
+    },
+    [activeClips, modalClipIndex, hasViewedLastClip],
+  );
+
+  const handleOpenModal = useCallback(
+    (clip: TimelineClip) => {
+      wasPlayingBeforeModalRef.current = isPlaying;
+      setCurrentTime(clip.startSec + 0.01);
+      setModalClip(clip);
+    },
+    [isPlaying],
+  );
+
+  const handleCloseModal = useCallback(() => {
+    setModalClip(null);
+    setIsPlaying(wasPlayingBeforeModalRef.current);
+  }, []);
+
+  const handleCloseAdminModal = useCallback(() => {
+    setAdminModal(null);
+  }, []);
+
+  const handleDeleteProject = useCallback(
+    (id: string) => {
+      deleteItem(id);
+    },
+    [deleteItem],
+  );
+
+  // NLE Keyboard Shortcuts: Space / K (Play/Pause), J (Prev), L (Next), Ctrl/Cmd+Shift+A (Admin)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        setIsAdmin((prev) => !prev);
+        return;
+      }
+
+      if (modalClip || adminModal) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.code === 'Space' || event.key === ' ') {
+        event.preventDefault();
+        if (!event.repeat) {
+          setIsPlaying((prev) => !prev);
+        }
+      } else if (event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (!event.repeat) {
+          setIsPlaying((prev) => !prev);
+        }
+      } else if (event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        handleShuttle(-1);
+      } else if (event.key.toLowerCase() === 'l') {
+        event.preventDefault();
+        handleShuttle(1);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [modalClip, adminModal, handleShuttle]);
+
+  return (
+    <div
+      id="top"
+      className="studio-shell bg-[#09090B] text-zinc-100"
+    >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-zinc-100 focus:px-3 focus:py-1.5 focus:font-mono focus:text-xs focus:font-semibold focus:text-zinc-950 focus:shadow-lg"
+      >
+        본문으로 건너뛰기
+      </a>
+
+      <Header
+        activeCategory={activeCategory}
+        onSelectCategory={handleSelectCategory}
+        totalCount={activeClips.length}
+      />
+
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="studio-main mx-auto w-full max-w-[1600px] px-3 pb-10 pt-32 focus:outline-none sm:px-5 md:pt-20"
+      >
+        {/* Compact Positioning Strip — Work-First */}
+        <div className="studio-positioning-strip mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5">
+          <p className="text-xs text-zinc-400 sm:text-sm">
+            <span className="font-medium text-zinc-200">
+              Digital Content Creator &amp; Motion Designer
+            </span>
+            <span className="mx-2 text-zinc-700">|</span>
+            <span>
+              기획력을 바탕으로 대중에게 다가갈 수 있는 영상을 만듭니다.
+            </span>
+          </p>
+        </div>
+
+        {/* Local Admin Mode Bar (visible only when toggled on) */}
         <AnimatePresence>
-          {isHovered && (
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
+          {isAdmin && (
+            <motion.div
+              initial={{ opacity: 0, height: 0, marginBottom: 0 }}
+              animate={{ opacity: 1, height: 'auto', marginBottom: 12 }}
+              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
+              transition={{ duration: 0.2 }}
+              className="overflow-hidden"
             >
-              <div className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-2xl">
-                {isAdmin ? <Layers className="w-6 h-6" /> : <Play className="w-6 h-6 fill-current ml-1" />}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5484D]/35 bg-[#141012] px-3.5 py-2 font-mono text-[11px]">
+                <div className="flex items-center gap-2 text-zinc-200">
+                  <span className="h-2 w-2 rounded-full bg-[#E5484D]" />
+                  <span>LOCAL ADMIN MODE</span>
+                  {isCustomized && (
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                      localStorage active
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAdminModal({ type: 'add' })}
+                    className="inline-flex items-center gap-1 rounded bg-zinc-100 px-2.5 py-1 font-semibold text-zinc-950 transition-colors hover:bg-white"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add Project
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAdminModal({ type: 'export', json: exportJson() })
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/5 px-2.5 py-1 text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
+                  >
+                    <Code2 className="h-3 w-3" />
+                    Export JSON
+                  </button>
+                  {isCustomized && (
+                    <button
+                      type="button"
+                      onClick={resetItems}
+                      className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/5 px-2.5 py-1 text-zinc-300 transition-colors hover:border-white/30 hover:text-white"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Reset Default
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsAdmin(false)}
+                    className="rounded border border-white/10 px-2.5 py-1 text-zinc-400 transition-colors hover:text-white"
+                  >
+                    Exit
+                  </button>
+                </div>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        <div className="absolute bottom-4 right-4 text-[10px] uppercase font-mono tracking-wider text-zinc-400 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          {isAdmin ? 'Edit Details' : 'Watch Now'} <ExternalLink className="w-3 h-3" />
-        </div>
-      </div>
+        {/* Responsive Studio Workspace:
+            Left = Program Monitor + 4-Track Timeline
+            Right (Wide Desktop & Mobile Landscape) / Bottom (Portrait & Narrow) = Selected Works */}
+        <div className="studio-workspace">
+          <div className="studio-main-col">
+            <ProgramMonitor
+              activeClip={activeClip}
+              currentTime={currentTime}
+              totalDuration={totalDuration}
+              isPlaying={isPlaying}
+              canPrevClip={canPrevClip}
+              canNextClip={canNextClip}
+              isPrevRestart={isPastPreviewRestart}
+              restartSignal={restartSignal}
+              seekSignal={seekSignal}
+              onSeekTime={handleMonitorSeekTime}
+              onSetPlaying={setIsPlaying}
+              onTogglePlay={() => setIsPlaying((prev) => !prev)}
+              onPrevClip={() => handleShuttle(-1)}
+              onNextClip={() => handleShuttle(1)}
+              onOpenModal={handleOpenModal}
+            />
 
-      <div className="p-6 text-center">
-        <div className="flex flex-wrap justify-center gap-2 mb-4">
-          {project.tags?.map(tag => tag && (
-            <span key={tag} className="text-[10px] font-mono font-medium uppercase tracking-wider px-2 py-0.5 rounded-sm bg-zinc-800 text-zinc-400">
-              {tag}
-            </span>
-          ))}
-        </div>
-        
-        <h3 className="text-xl font-display font-medium mb-3 group-hover:text-white transition-colors whitespace-pre-line">
-          {project.title}
-        </h3>
-        
-        <p className="text-sm text-zinc-400 mb-2 line-clamp-2 mx-auto max-w-xs">
-          {project.description}
-        </p>
-      </div>
-    </>
-  );
-
-  return (
-    <div className="relative group">
-      {isAdmin ? (
-        <motion.div 
-          layout
-          onClick={onEdit}
-          className="relative block glass rounded-2xl overflow-hidden cursor-pointer"
-          onHoverStart={() => setIsHovered(true)}
-          onHoverEnd={() => setIsHovered(false)}
-        >
-          {cardInner}
-        </motion.div>
-      ) : (
-        <motion.a 
-          layout
-          href={project.link}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="relative block glass rounded-2xl overflow-hidden cursor-pointer"
-          onHoverStart={() => setIsHovered(true)}
-          onHoverEnd={() => setIsHovered(false)}
-        >
-          {cardInner}
-        </motion.a>
-      )}
-
-      {isAdmin && (
-        <button 
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-          className="absolute -top-3 -right-3 p-2 bg-rose-500 text-white rounded-full shadow-lg opacity-0 group-hover:opacity-100 transition-opacity z-20"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
-      )}
-    </div>
-  );
-};
-
-export default function App() {
-  const [filter, setFilter] = useState<Project['category']>('solo');
-  const [projects, setProjects] = useState<Project[]>(DEFAULT_PROJECTS);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [copied, setCopied] = useState(false);
-  const [isVisible, setIsVisible] = useState(true);
-  const [lastScrollY, setLastScrollY] = useState(0);
-
-  // Load from Local Storage
-  useEffect(() => {
-    const local = localStorage.getItem(STORAGE_KEY);
-    if (local) {
-      try {
-        setProjects(JSON.parse(local));
-      } catch (e) {
-        console.error('Failed to parse local projects', e);
-        setProjects(DEFAULT_PROJECTS);
-      }
-    }
-    setIsLoading(false);
-  }, []);
-
-  // Scroll Visibility Logic
-  useEffect(() => {
-    const handleScroll = () => {
-      const currentScrollY = window.scrollY;
-      
-      // Show if scrolling up or at the top
-      if (currentScrollY < lastScrollY || currentScrollY < 10) {
-        setIsVisible(true);
-      } 
-      // Hide if scrolling down and passed header
-      else if (currentScrollY > lastScrollY && currentScrollY > 100) {
-        setIsVisible(false);
-      }
-      
-      setLastScrollY(currentScrollY);
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, [lastScrollY]);
-
-  const saveToLocal = (newProjects: Project[]) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(newProjects));
-    setProjects(newProjects);
-  };
-
-  const handleEdit = (id: string, updates: Partial<Project>) => {
-    const updatedProjects = projects.map(p => p.id === id ? { ...p, ...updates } : p);
-    saveToLocal(updatedProjects);
-  };
-
-  const handleAdd = () => {
-    const newProject: Project = {
-      id: `new-${Date.now()}`,
-      title: 'New Video Project',
-      category: filter,
-      description: 'Project description here...',
-      thumbnail: 'https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?auto=format&fit=crop&q=80&w=800',
-      link: '#',
-      tags: ['New', 'Edit'],
-    };
-    const updated = [...projects, newProject];
-    saveToLocal(updated);
-    setEditingId(newProject.id);
-  };
-
-  const handleDelete = (id: string) => {
-    if (confirm('정말로 이 항목을 삭제하시겠습니까?')) {
-      const updated = projects.filter(p => p.id !== id);
-      saveToLocal(updated);
-    }
-  };
-
-  const resetToDefaults = () => {
-    if (confirm('정말로 모든 데이터를 기본 샘플 데이터로 초기화하시겠습니까?')) {
-      saveToLocal(DEFAULT_PROJECTS);
-      alert('로컬 데이터가 초기화되었습니다.');
-    }
-  };
-
-  const toggleAdmin = () => {
-    if (!isAdmin) {
-      const pass = prompt('관리자 비밀번호를 입력하세요.');
-      if (pass === 'Xorud3523!') {
-        setIsAdmin(true);
-      } else if (pass !== null) {
-        alert('비밀번호가 틀렸습니다.');
-      }
-    } else {
-      setIsAdmin(false);
-    }
-  };
-
-  const copyToClipboard = () => {
-    const code = `const DEFAULT_PROJECTS: Project[] = ${JSON.stringify(projects, null, 2)};`;
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-    alert('프로젝트 데이터가 클립보드에 복사되었습니다. src/App.tsx의 DEFAULT_PROJECTS 상수에 붙여넣으세요.');
-  };
-
-  const categories = [
-    { id: 'solo', label: 'Production', icon: Film },
-    { 
-      id: 'creative', 
-      label: 'Short Form', 
-      icon: Heart,
-      moreLink: 'https://www.youtube.com/@biggam_couple/shorts'
-    },
-    { 
-      id: 'journalist', 
-      label: 'Video Journalist', 
-      icon: Tv,
-      moreLink: 'https://youtube.com/playlist?list=PLzblbroPB2mAHkZIfTy3tnldp6U2LHedf&si=43TirWBZ_jvX8PLQ'
-    },
-    { 
-      id: 'motion', 
-      label: 'Motion & 2D', 
-      icon: Zap,
-      moreLink: 'https://www.youtube.com/@peter_tk_lee/videos'
-    },
-  ];
-
-  const editingProject = projects.find(p => p.id === editingId);
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
-        <motion.div 
-          animate={{ opacity: [0.5, 1, 0.5] }}
-          transition={{ duration: 1.5, repeat: Infinity }}
-          className="flex flex-col items-center gap-4"
-        >
-          <Clapperboard className="w-12 h-12 text-zinc-800" />
-          <span className="text-[10px] font-mono tracking-[0.4em] text-zinc-600 uppercase">Loading Experience</span>
-        </motion.div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen selection:bg-zinc-700">
-      {/* Admin Toggle */}
-      <div className="fixed bottom-8 right-8 z-50 flex flex-col gap-4">
-        {isAdmin && (
-          <motion.div 
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="flex flex-col gap-2"
-          >
-            <button 
-              onClick={handleAdd}
-              className="p-3 rounded-full bg-blue-500 text-white shadow-2xl hover:bg-blue-600 transition-all flex items-center gap-2 group"
-            >
-              <Plus className="w-6 h-6" />
-              <span className="max-w-0 overflow-hidden group-hover:max-w-xs transition-all text-xs font-mono whitespace-nowrap">Add New Project</span>
-            </button>
-            <button 
-              onClick={copyToClipboard}
-              className="p-3 rounded-full bg-zinc-800 text-zinc-200 border border-white/10 shadow-2xl hover:bg-zinc-700 transition-all flex items-center gap-2 group"
-            >
-              {copied ? <Check className="w-6 h-6 text-green-500" /> : <Copy className="w-6 h-6" />}
-              <span className="max-w-0 overflow-hidden group-hover:max-w-xs transition-all text-xs font-mono whitespace-nowrap">Copy Data for Code</span>
-            </button>
-          </motion.div>
-        )}
-        <button 
-          id="admin-toggle"
-          onClick={toggleAdmin}
-          className={`p-3 rounded-full glass border shadow-2xl transition-all ${isAdmin ? 'bg-white text-black' : 'text-zinc-500 hover:text-white hover:border-white/40'}`}
-        >
-          <Layers className="w-6 h-6" />
-        </button>
-      </div>
-
-      {/* Admin Edit Modal */}
-      <AnimatePresence>
-        {editingId && editingProject && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-sm"
-          >
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              className="glass p-8 rounded-3xl w-full max-w-xl shadow-2xl overflow-y-auto max-h-[90vh]"
-            >
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-2xl font-display font-bold">Edit Project</h2>
-                <button onClick={() => setEditingId(null)} className="text-zinc-500 hover:text-white text-2xl">✕</button>
-              </div>
-              <div className="space-y-6">
-                <div>
-                  <label className="block text-xs font-mono uppercase text-zinc-500 mb-2">Category</label>
-                  <select 
-                    value={editingProject.category}
-                    onChange={(e) => handleEdit(editingId, { category: e.target.value as any })}
-                    className="w-full bg-zinc-800/50 border border-white/10 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-white/30 text-white"
-                  >
-                    {categories.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-zinc-500 mb-2">Thumbnail URL</label>
-                  <input 
-                    type="text" 
-                    value={editingProject.thumbnail}
-                    onChange={(e) => handleEdit(editingId, { thumbnail: e.target.value })}
-                    className="w-full bg-zinc-800/50 border border-white/10 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-white/30 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-zinc-500 mb-2">Video/Content Link</label>
-                  <input 
-                    type="text" 
-                    value={editingProject.link}
-                    onChange={(e) => handleEdit(editingId, { link: e.target.value })}
-                    className="w-full bg-zinc-800/50 border border-white/10 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-white/30 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-zinc-500 mb-2">Title</label>
-                  <input 
-                    type="text" 
-                    value={editingProject.title}
-                    onChange={(e) => handleEdit(editingId, { title: e.target.value })}
-                    className="w-full bg-zinc-800/50 border border-white/10 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-white/30 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-zinc-500 mb-2">Description</label>
-                  <textarea 
-                    value={editingProject.description}
-                    onChange={(e) => handleEdit(editingId, { description: e.target.value })}
-                    className="w-full bg-zinc-800/50 border border-white/10 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-white/30 min-h-24 text-white"
-                  />
-                </div>
-                <div className="flex gap-4 pt-4 border-t border-white/5">
-                  <button 
-                    onClick={resetToDefaults}
-                    className="w-full py-3 rounded-xl glass border border-amber-500/20 text-amber-500 text-xs font-mono uppercase tracking-widest hover:bg-amber-500/10 transition-colors"
-                  >
-                    Reset All to Samples
-                  </button>
-                </div>
-
-                <div className="flex gap-4 pt-6">
-                  <button 
-                    onClick={() => setEditingId(null)}
-                    className="flex-1 py-3 rounded-xl bg-white text-black font-medium hover:bg-zinc-200 transition-colors"
-                  >
-                    Save & Close
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <div className="fixed inset-0 overflow-hidden pointer-events-none -z-10">
-        <div className="absolute top-[10%] left-[5%] w-[40%] h-[40%] rounded-full bg-zinc-900/40 blur-[120px]" />
-        <div className="absolute bottom-[20%] right-[10%] w-[30%] h-[30%] rounded-full bg-zinc-900/30 blur-[100px]" />
-      </div>
-
-      <header className="container mx-auto px-6 py-24 md:py-32 flex flex-col items-center text-center">
-        <motion.div
-           initial={{ opacity: 0, y: 20 }}
-           animate={{ opacity: 1, y: 0 }}
-           transition={{ duration: 0.8 }}
-           className="flex flex-col items-center"
-        >
-          <div className="flex items-center gap-4 mb-6">
-            <Clapperboard className="w-5 h-5 text-zinc-500" />
-            <span className="text-xs font-mono tracking-[0.3em] uppercase text-zinc-500">
-              TK Studio {isAdmin && '(ADMIN MODE ENABLED)'}
-            </span>
+            <Timeline
+              clips={allClips}
+              totalDuration={totalDuration}
+              currentTime={currentTime}
+              activeClipId={activeClip?.id ?? null}
+              activeCategory={activeCategory}
+              onSelectCategory={handleSelectCategory}
+              onActivateClip={handleActivateClip}
+              onSeek={handleSeek}
+              onOpenModal={handleOpenModal}
+            />
           </div>
-          
-          <h1 className="text-5xl md:text-7xl lg:text-8xl font-display font-bold tracking-tight mb-8">
-            <span className="text-gradient">Digital Content Creator &</span><br />
-            <span className="text-white">Motion Designer.</span>
-          </h1>
-          
-          <p className="text-lg md:text-xl text-zinc-400 max-w-3xl leading-relaxed mx-auto">
-            기획은 모든 것의 시작이라 생각합니다. <br />
-            기획력을 바탕으로 대중에게 다가갈 수 있는 영상을 만듭니다.
-          </p>
-        </motion.div>
-      </header>
 
-      <main className="container mx-auto px-6 pb-32">
-        <div className={`grid grid-cols-2 md:flex items-center justify-center gap-1.5 md:gap-2 mb-24 sticky top-8 z-40 p-2 glass rounded-2xl md:rounded-full w-full max-w-md md:max-w-none md:w-fit mx-auto transition-all duration-300 ${isVisible ? 'translate-y-0 opacity-100' : '-translate-y-20 opacity-0 pointer-events-none'}`}>
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              onClick={() => {
-                setFilter(cat.id as any);
-              }}
-              className={`flex items-center justify-center md:justify-start gap-1.5 sm:gap-2 px-2.5 sm:px-4 md:px-5 py-3 md:py-2.5 rounded-xl md:rounded-full text-[11px] md:text-xs font-medium transition-all ${
-                filter === cat.id 
-                  ? 'bg-zinc-100 text-black shadow-lg md:scale-105' 
-                  : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              <cat.icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{cat.label}</span>
-            </button>
-          ))}
+          <div className="studio-bin-slot">
+            <SelectedWorksPanel
+              clips={activeClips}
+              activeClipId={activeClip?.id ?? null}
+              activeCategory={activeCategory}
+              isAdmin={isAdmin}
+              onSelectClip={handleSelectClip}
+              onAddProject={() => setAdminModal({ type: 'add' })}
+              onEditProject={(clip) =>
+                setAdminModal({ type: 'edit', item: clip })
+              }
+              onDeleteProject={handleDeleteProject}
+            />
+          </div>
         </div>
-
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={filter}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.4 }}
-          >
-            {categories.filter(c => c.id === filter).map(cat => (
-               <section key={cat.id} className="mb-32">
-                  <SectionHeader 
-                    icon={cat.icon}
-                    title={cat.label}
-                    subtitle={
-                        cat.id === 'creative' ? '트렌드를 반영하는 개인 프로젝트.' :
-                        cat.id === 'journalist' ? '3개월간 200여개의 현장영상 제작.' :
-                        cat.id === 'motion' ? '교육용 영상 제작으로 다져진 모션 그래픽까지.' :
-                        '기획부터 촬영, 편집까지 전 과정을 단독으로 진행한 영상 프로젝트.'
-                    }
-                    colorClass={
-                        cat.id === 'creative' ? 'bg-rose-500' : 
-                        cat.id === 'journalist' ? 'bg-blue-500' : 
-                        cat.id === 'motion' ? 'bg-amber-500' :
-                        'bg-emerald-500'
-                    }
-                  />
-                  {projects.filter(p => p.category === cat.id).length > 0 ? (
-                    <div className="flex flex-wrap justify-center gap-8">
-                      {projects.filter(p => p.category === cat.id).map(project => (
-                        <div 
-                          key={project.id} 
-                          className={
-                            cat.id === 'creative'
-                              ? 'w-full max-w-[280px]'
-                              : 'w-full md:w-[calc(50%-1rem)] lg:w-[calc(33.33%-1.5rem)] max-w-sm'
-                          }
-                        >
-                          <ProjectCard 
-                            project={project} 
-                            isAdmin={isAdmin}
-                            onEdit={() => setEditingId(project.id)} 
-                            onDelete={() => handleDelete(project.id)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="max-w-md mx-auto glass rounded-2xl p-10 text-center border border-white/5">
-                      <p className="text-zinc-400 text-sm">
-                        아직 등록된 프로젝트가 없습니다.
-                      </p>
-                      {isAdmin && (
-                        <p className="text-zinc-500 text-xs mt-2">
-                          우측 하단 + 버튼을 눌러 영상을 추가해 보세요.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {cat.moreLink && (
-                    <div className="mt-14 flex justify-center">
-                      <a
-                        href={cat.moreLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full glass border border-white/10 text-sm font-medium text-zinc-200 hover:text-black hover:bg-zinc-100 transition-all duration-300 shadow-lg group"
-                      >
-                        <span>더보기</span>
-                        <ExternalLink className="w-4 h-4 text-zinc-400 group-hover:text-black transition-colors" />
-                      </a>
-                    </div>
-                  )}
-               </section>
-            ))}
-          </motion.div>
-        </AnimatePresence>
       </main>
 
-      <footer className="border-t border-white/5 py-12">
-        <div className="container mx-auto px-6 flex flex-col items-center gap-8">
-          <div className="flex items-center gap-8">
-            <a 
-              href="https://www.instagram.com/biggam_couple/" 
-              target="_blank" 
+      {/* Minimal Footer — Channels, Copyright, and subtle Local Admin toggle */}
+      <footer className="shrink-0 border-t border-white/8 bg-[#09090B]">
+        <div className="studio-footer-inner mx-auto flex max-w-[1600px] flex-col items-center justify-between gap-3 px-3 py-6 text-xs text-zinc-500 sm:flex-row sm:px-5">
+          <p className="studio-footer-copy font-mono text-[11px]">
+            © 2026 TK Studio. All rights reserved.
+          </p>
+          <div className="flex items-center gap-3 font-mono text-[11px]">
+            <a
+              href="https://www.youtube.com/@biggam_couple/shorts"
+              target="_blank"
               rel="noopener noreferrer"
-              className="text-zinc-500 hover:text-white transition-all transform hover:scale-110"
+              aria-label="TK Studio YouTube Channel"
+              title="YouTube"
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/8 hover:text-white"
             >
-              <Instagram className="w-10 h-10" />
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4 w-4 fill-current"
+                aria-hidden="true"
+              >
+                <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+              </svg>
             </a>
-          </div>
-
-          <div className="flex flex-col items-center gap-4">
-            <p className="text-zinc-500 text-[10px] uppercase tracking-widest">
-              © 2026 TK Studio. All rights reserved.
-            </p>
+            <a
+              href="https://www.instagram.com/biggam_couple/"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="TK Studio Instagram"
+              title="Instagram"
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/8 hover:text-white"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="h-3.5 w-3.5 fill-current"
+                aria-hidden="true"
+              >
+                <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
+              </svg>
+            </a>
+            <button
+              type="button"
+              onClick={() => setIsAdmin((prev) => !prev)}
+              aria-pressed={isAdmin}
+              aria-label="Local Admin Mode"
+              title="Local Admin Mode (Ctrl/Cmd + Shift + A)"
+              className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+                isAdmin
+                  ? 'bg-[#E5484D]/15 text-[#E5484D]'
+                  : 'text-zinc-600 hover:text-zinc-300'
+              }`}
+            >
+              <SlidersHorizontal className="h-2.5 w-2.5" />
+            </button>
           </div>
         </div>
       </footer>
+
+      <VideoModal
+        clip={modalClip}
+        canGoPrevClip={canGoPrevModalClip}
+        canNextClip={canNextModalClip}
+        onPrevClip={() => handleModalShuttle(-1)}
+        onNextClip={() => handleModalShuttle(1)}
+        onClose={handleCloseModal}
+      />
+      <AdminModal
+        state={adminModal}
+        onClose={handleCloseAdminModal}
+        onSaveAdd={addItem}
+        onSaveEdit={updateItem}
+      />
     </div>
   );
 }
+
+export default App;

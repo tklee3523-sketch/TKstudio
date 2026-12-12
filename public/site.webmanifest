@@ -1,0 +1,22 @@
+{
+  "name": "TK STUDIO — Video & Motion Portfolio",
+  "short_name": "TK STUDIO",
+  "description": "Digital Content Creator & Motion Designer. 기획력을 바탕으로 대중에게 다가갈 수 있는 영상을 만듭니다.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
