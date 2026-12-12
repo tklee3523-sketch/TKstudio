@@ -30,7 +30,10 @@ export function isYoutubeShortsUrl(input: string): boolean {
   return /youtube\.com\/shorts\//i.test(input);
 }
 
-export function getYoutubePreviewEmbedUrl(youtubeId: string): string {
+export function getYoutubePreviewEmbedUrl(
+  youtubeId: string,
+  startSec?: number,
+): string {
   const params = new URLSearchParams({
     autoplay: '1',
     mute: '1',
@@ -43,6 +46,10 @@ export function getYoutubePreviewEmbedUrl(youtubeId: string): string {
     iv_load_policy: '3',
     enablejsapi: '1',
   });
+
+  if (typeof startSec === 'number' && startSec > 0) {
+    params.set('start', String(Math.floor(startSec)));
+  }
 
   if (
     typeof window !== 'undefined' &&
@@ -108,6 +115,40 @@ export function disableYoutubeCaptions(iframe: HTMLIFrameElement | null): void {
   sendYoutubeCommand(iframe, 'unloadModule', ['cc']);
   sendYoutubeCommand(iframe, 'setOption', ['captions', 'track', {}]);
   sendYoutubeCommand(iframe, 'setOption', ['cc', 'track', {}]);
+}
+
+export interface YoutubeMessagePayload {
+  event?: string;
+  info?:
+    | {
+        playerState?: number;
+        currentTime?: number;
+        duration?: number;
+        muted?: boolean;
+      }
+    | number;
+}
+
+export function isYoutubeOrigin(origin: string): boolean {
+  return (
+    origin === 'https://www.youtube.com' ||
+    origin === 'https://www.youtube-nocookie.com'
+  );
+}
+
+export function parseYoutubeMessage(
+  rawData: unknown,
+): YoutubeMessagePayload | null {
+  try {
+    const parsed =
+      typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+    if (parsed && typeof parsed === 'object') {
+      return parsed as YoutubeMessagePayload;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** Subscribes to YouTube IFrame API events and immediately disables captions. */
