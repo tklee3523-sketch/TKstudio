@@ -87,10 +87,10 @@ src/
 ## 개발 및 빌드
 ```bash
 npm install
-npm run dev       # 로컬 개발 서버 (127.0.0.1:5174, Tailscale `.ts.net` 호스트 허용)
+npm run dev       # 로컬 개발 서버 실행
 npm run typecheck # TypeScript 타입 검사
 npm run build     # SPA 정적 번들 생성 (dist/)
-npm run preview   # 빌드 결과 로컬 미리보기 (127.0.0.1:5174)
+npm run preview   # 빌드 결과 로컬 미리보기
 ```
 
 ## 배포 참고
