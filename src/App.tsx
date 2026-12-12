@@ -38,6 +38,10 @@ export function App() {
   const [modalClip, setModalClip] = useState<TimelineClip | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminModal, setAdminModal] = useState<AdminModalState>(null);
+  const [viewedClipIds, setViewedClipIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [restartSignal, setRestartSignal] = useState(0);
 
   const wasPlayingBeforeModalRef = useRef(true);
 
@@ -75,6 +79,57 @@ export function App() {
     );
     return found ?? activeClips[0];
   }, [activeClips, currentTime]);
+
+  // Record viewed clips whenever activeClip or modalClip changes
+  useEffect(() => {
+    const idsToMark = [activeClip?.id, modalClip?.id].filter(
+      (id): id is string => Boolean(id),
+    );
+    if (idsToMark.length === 0) return;
+    setViewedClipIds((prev) => {
+      if (idsToMark.every((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of idsToMark) {
+        next.add(id);
+      }
+      return next;
+    });
+  }, [activeClip?.id, modalClip?.id]);
+
+  const activeClipIndex = useMemo(() => {
+    if (!activeClip) return -1;
+    return activeClips.findIndex((clip) => clip.id === activeClip.id);
+  }, [activeClips, activeClip]);
+
+  const lastActiveClipId =
+    activeClips.length > 0 ? activeClips[activeClips.length - 1].id : null;
+  const hasViewedLastClip = Boolean(
+    lastActiveClipId && viewedClipIds.has(lastActiveClipId),
+  );
+
+  const activeClipDuration = activeClip
+    ? Math.max(0.001, activeClip.endSec - activeClip.startSec)
+    : 0;
+  const activeClipElapsed = activeClip
+    ? Math.max(0, currentTime - activeClip.startSec)
+    : 0;
+  const previewRestartThreshold = Math.min(3, activeClipDuration / 2);
+  const isPastPreviewRestart =
+    Boolean(activeClip) && activeClipElapsed >= previewRestartThreshold;
+
+  const canGoPrevPreviewClip =
+    activeClips.length > 1 && (activeClipIndex > 0 || hasViewedLastClip);
+  const canPrevClip = isPastPreviewRestart || canGoPrevPreviewClip;
+  const canNextClip = activeClips.length > 1;
+
+  const modalClipIndex = useMemo(() => {
+    if (!modalClip) return -1;
+    return activeClips.findIndex((clip) => clip.id === modalClip.id);
+  }, [activeClips, modalClip]);
+
+  const canGoPrevModalClip =
+    activeClips.length > 1 && (modalClipIndex > 0 || hasViewedLastClip);
+  const canNextModalClip = activeClips.length > 1;
 
   // Continuous timeline playhead clock (skips disabled tracks when a single track is soloed)
   useEffect(() => {
@@ -188,16 +243,65 @@ export function App() {
 
   const handleShuttle = useCallback(
     (direction: -1 | 1) => {
-      if (activeClips.length === 0) return;
-      const currentIndex = activeClip
-        ? activeClips.findIndex((c) => c.id === activeClip.id)
-        : 0;
-      const nextIndex =
-        (currentIndex + direction + activeClips.length) % activeClips.length;
+      if (activeClipIndex < 0 || !activeClip) return;
+
+      if (direction === -1) {
+        if (isPastPreviewRestart) {
+          setCurrentTime(activeClip.startSec + 0.01);
+          setRestartSignal((prev) => prev + 1);
+          setIsPlaying(true);
+          return;
+        }
+        if (activeClipIndex > 0) {
+          setCurrentTime(activeClips[activeClipIndex - 1].startSec + 0.01);
+          setIsPlaying(true);
+          return;
+        }
+        if (activeClips.length > 1 && hasViewedLastClip) {
+          setCurrentTime(activeClips[activeClips.length - 1].startSec + 0.01);
+          setIsPlaying(true);
+        }
+        return;
+      }
+
+      if (activeClips.length <= 1) return;
+      const nextIndex = (activeClipIndex + 1) % activeClips.length;
       setCurrentTime(activeClips[nextIndex].startSec + 0.01);
       setIsPlaying(true);
     },
-    [activeClips, activeClip],
+    [
+      activeClips,
+      activeClip,
+      activeClipIndex,
+      isPastPreviewRestart,
+      hasViewedLastClip,
+    ],
+  );
+
+  const handleModalShuttle = useCallback(
+    (direction: -1 | 1) => {
+      if (modalClipIndex < 0 || activeClips.length <= 1) return;
+
+      if (direction === -1) {
+        let prevIndex = -1;
+        if (modalClipIndex > 0) {
+          prevIndex = modalClipIndex - 1;
+        } else if (hasViewedLastClip) {
+          prevIndex = activeClips.length - 1;
+        }
+        if (prevIndex < 0) return;
+        const prevClip = activeClips[prevIndex];
+        setCurrentTime(prevClip.startSec + 0.01);
+        setModalClip(prevClip);
+        return;
+      }
+
+      const nextIndex = (modalClipIndex + 1) % activeClips.length;
+      const nextClip = activeClips[nextIndex];
+      setCurrentTime(nextClip.startSec + 0.01);
+      setModalClip(nextClip);
+    },
+    [activeClips, modalClipIndex, hasViewedLastClip],
   );
 
   const handleOpenModal = useCallback(
@@ -246,7 +350,13 @@ export function App() {
         return;
       }
 
-      if (event.code === 'Space' || event.key.toLowerCase() === 'k') {
+      if (event.code === 'Space') {
+        if (target?.tagName === 'BUTTON' || target?.getAttribute('role') === 'slider') {
+          return;
+        }
+        event.preventDefault();
+        setIsPlaying((prev) => !prev);
+      } else if (event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setIsPlaying((prev) => !prev);
       } else if (event.key.toLowerCase() === 'j') {
@@ -360,6 +470,10 @@ export function App() {
               currentTime={currentTime}
               totalDuration={totalDuration}
               isPlaying={isPlaying}
+              canPrevClip={canPrevClip}
+              canNextClip={canNextClip}
+              isPrevRestart={isPastPreviewRestart}
+              restartSignal={restartSignal}
               onSetPlaying={setIsPlaying}
               onTogglePlay={() => setIsPlaying((prev) => !prev)}
               onPrevClip={() => handleShuttle(-1)}
@@ -438,7 +552,14 @@ export function App() {
         </div>
       </footer>
 
-      <VideoModal clip={modalClip} onClose={handleCloseModal} />
+      <VideoModal
+        clip={modalClip}
+        canGoPrevClip={canGoPrevModalClip}
+        canNextClip={canNextModalClip}
+        onPrevClip={() => handleModalShuttle(-1)}
+        onNextClip={() => handleModalShuttle(1)}
+        onClose={handleCloseModal}
+      />
       <AdminModal
         state={adminModal}
         onClose={handleCloseAdminModal}
