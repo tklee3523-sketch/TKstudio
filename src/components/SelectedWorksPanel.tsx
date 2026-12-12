@@ -105,16 +105,7 @@ export function SelectedWorksPanel({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.97 }}
                     transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                    onClick={() => onSelectClip(clip)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        onSelectClip(clip);
-                      }
-                    }}
-                    className={`group relative flex cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors sm:px-4 ${
+                    className={`group relative flex items-center gap-2 px-3.5 py-2.5 transition-colors sm:px-4 ${
                       isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
                     }`}
                   >
@@ -127,54 +118,62 @@ export function SelectedWorksPanel({
                       />
                     )}
 
-                  {/* Compact Thumbnail */}
-                  <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded-md border border-white/10 bg-zinc-900">
-                    <ThumbnailImage
-                      youtubeId={clip.youtubeId}
-                      localThumbnail={clip.localThumbnail}
-                      alt={clip.title}
-                    />
-                    <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 py-0.2 font-mono text-[8px] tabular-nums text-zinc-200">
-                      {clip.runtimeLabel}
-                    </span>
-                  </div>
-
-                  {/* Metadata */}
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
-                      <span className="text-zinc-400">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      <span>·</span>
-                      <span>{clip.trackCode}</span>
-                      <span>·</span>
-                      <span className="inline-flex items-center gap-0.5">
-                        {clip.aspect === '9:16' ? (
-                          <Smartphone className="h-2.5 w-2.5" />
-                        ) : (
-                          <Tv className="h-2.5 w-2.5" />
-                        )}
-                        {clip.aspect}
-                      </span>
-                      <span className="ml-auto tabular-nums text-zinc-600">
-                        {formatShortTime(clip.startSec)}
-                      </span>
-                    </div>
-
-                    <h2
-                      className={`truncate font-display text-xs font-semibold sm:text-sm ${
-                        isActive
-                          ? 'text-white'
-                          : 'text-zinc-200 group-hover:text-white'
-                      }`}
+                    {/* Primary selectable clip button (no nested interactive controls) */}
+                    <button
+                      type="button"
+                      onClick={() => onSelectClip(clip)}
+                      aria-current={isActive ? 'true' : undefined}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                     >
-                      {clip.title}
-                    </h2>
+                      {/* Compact Thumbnail */}
+                      <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded-md border border-white/10 bg-zinc-900">
+                        <ThumbnailImage
+                          youtubeId={clip.youtubeId}
+                          localThumbnail={clip.localThumbnail}
+                          alt=""
+                        />
+                        <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 py-0.2 font-mono text-[8px] tabular-nums text-zinc-200">
+                          {clip.runtimeLabel}
+                        </span>
+                      </div>
 
-                    <p className="truncate text-[11px] text-zinc-400">
-                      {clip.role} · {clip.year}
-                    </p>
-                  </div>
+                      {/* Metadata */}
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
+                          <span className="text-zinc-400">
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{clip.trackCode}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-0.5">
+                            {clip.aspect === '9:16' ? (
+                              <Smartphone className="h-2.5 w-2.5" aria-hidden="true" />
+                            ) : (
+                              <Tv className="h-2.5 w-2.5" aria-hidden="true" />
+                            )}
+                            {clip.aspect}
+                          </span>
+                          <span className="ml-auto tabular-nums text-zinc-600">
+                            {formatShortTime(clip.startSec)}
+                          </span>
+                        </div>
+
+                        <h2
+                          className={`truncate font-display text-xs font-semibold sm:text-sm ${
+                            isActive
+                              ? 'text-white'
+                              : 'text-zinc-200 group-hover:text-white'
+                          }`}
+                        >
+                          {clip.title}
+                        </h2>
+
+                        <p className="truncate text-[11px] text-zinc-400">
+                          {clip.role} · {clip.year}
+                        </p>
+                      </div>
+                    </button>
 
                   {/* Action Buttons */}
                   <div className="flex shrink-0 items-center gap-1">

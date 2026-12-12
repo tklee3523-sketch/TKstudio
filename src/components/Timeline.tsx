@@ -403,6 +403,29 @@ export function Timeline({
         >
           <div
             ref={lanesRef}
+            role="slider"
+            tabIndex={0}
+            aria-label="타임라인 재생 위치"
+            aria-valuemin={0}
+            aria-valuemax={Math.floor(totalDuration)}
+            aria-valuenow={Math.floor(currentTime)}
+            aria-valuetext={`${formatShortTime(currentTime)} / ${formatShortTime(totalDuration)}`}
+            onKeyDown={(event) => {
+              const step = event.shiftKey ? 15 : 5;
+              if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                onSeek(Math.max(0, currentTime - step));
+              } else if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                onSeek(Math.min(totalDuration, currentTime + step));
+              } else if (event.key === 'Home') {
+                event.preventDefault();
+                onSeek(0);
+              } else if (event.key === 'End') {
+                event.preventDefault();
+                onSeek(Math.max(0, totalDuration - 0.1));
+              }
+            }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
@@ -410,7 +433,7 @@ export function Timeline({
               width: minTimelineWidthPx > 0 ? `${minTimelineWidthPx}px` : '100%',
               minWidth: '100%',
             }}
-            className="relative cursor-pointer touch-pan-x overflow-hidden bg-[#0A0A0D]"
+            className="relative cursor-pointer touch-pan-x overflow-hidden bg-[#0A0A0D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
           >
           {/* Timecode Ruler */}
           <div className="studio-timeline-ruler relative h-7 border-b border-white/10 bg-[#0E0E11]">

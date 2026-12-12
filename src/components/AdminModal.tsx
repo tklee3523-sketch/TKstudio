@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, Copy, Download, X } from 'lucide-react';
 import { TRACKS } from '../data/portfolio';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import type {
   PortfolioItem,
   TrackCategory,
@@ -44,9 +45,14 @@ export function AdminModal({
   onSaveAdd,
   onSaveEdit,
 }: AdminModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  const youtubeErrorId = useId();
   const [form, setForm] = useState(EMPTY_FORM);
   const [copied, setCopied] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useDialogFocus(Boolean(state), dialogRef);
 
   // Reset form only when modal state identity changes (not on onClose re-renders)
   useEffect(() => {
@@ -77,12 +83,9 @@ export function AdminModal({
     setErrorMessage(null);
   }, [state]);
 
-  // Body scroll lock & Escape key handler
+  // Escape key handler (body scroll lock & focus trap handled by useDialogFocus)
   useEffect(() => {
     if (!state) return;
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -92,7 +95,6 @@ export function AdminModal({
 
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [state, onClose]);
@@ -175,9 +177,11 @@ export function AdminModal({
     <AnimatePresence>
       {state && (
         <motion.div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-label="Local Admin Modal"
+          aria-labelledby={titleId}
+          tabIndex={-1}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -199,7 +203,10 @@ export function AdminModal({
                 <p className="font-mono text-[10px] uppercase tracking-widest text-[#E5484D]">
                   LOCAL ADMIN MODE · localStorage
                 </p>
-                <h2 className="font-display text-base font-semibold text-white">
+                <h2
+                  id={titleId}
+                  className="font-display text-base font-semibold text-white"
+                >
                   {state.type === 'export'
                     ? 'Export Portfolio JSON'
                     : state.type === 'edit'
@@ -293,6 +300,10 @@ export function AdminModal({
                     <input
                       type="text"
                       required
+                      aria-invalid={hasInvalidYoutubeInput}
+                      aria-describedby={
+                        hasInvalidYoutubeInput ? youtubeErrorId : undefined
+                      }
                       value={form.youtubeInput}
                       onChange={(e) => handleYoutubeInputChange(e.target.value)}
                       placeholder="https://youtu.be/... 또는 https://youtube.com/shorts/... 또는 ID"
@@ -303,7 +314,11 @@ export function AdminModal({
                       }`}
                     />
                     {hasInvalidYoutubeInput && (
-                      <p className="font-mono text-[10px] text-[#E5484D]">
+                      <p
+                        id={youtubeErrorId}
+                        role="alert"
+                        className="font-mono text-[10px] text-[#E5484D]"
+                      >
                         유효한 YouTube URL 또는 11자리 영상 ID 형식이 아닙니다.
                       </p>
                     )}
@@ -485,7 +500,11 @@ export function AdminModal({
                 </div>
 
                 {errorMessage && (
-                  <p className="rounded-md border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 font-mono text-[11px] text-[#E5484D]">
+                  <p
+                    role="alert"
+                    aria-live="assertive"
+                    className="rounded-md border border-[#E5484D]/40 bg-[#E5484D]/10 px-3 py-2 font-mono text-[11px] text-[#E5484D]"
+                  >
                     {errorMessage}
                   </p>
                 )}

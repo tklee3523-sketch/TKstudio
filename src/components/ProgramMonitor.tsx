@@ -1,24 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FastForward,
   Maximize,
   Minimize,
   Pause,
   Play,
-  Rewind,
   SkipBack,
   SkipForward,
   SquarePlay,
   VolumeX,
 } from 'lucide-react';
+import { useDoubleTapSeek } from '../hooks/useDoubleTapSeek';
+import { useFullscreen } from '../hooks/useFullscreen';
 import type { TimelineClip } from '../types/portfolio';
 import {
   disableYoutubeCaptions,
   formatSMPTE,
   getYoutubePreviewEmbedUrl,
   initYoutubePlayerBridge,
+  isYoutubeOrigin,
+  parseYoutubeMessage,
   sendYoutubeCommand,
 } from '../utils/youtube';
+import { SeekFeedbackOverlay } from './SeekFeedbackOverlay';
 import { ThumbnailImage } from './ThumbnailImage';
 
 interface ProgramMonitorProps {
@@ -45,10 +48,6 @@ const BRIDGE_HANDSHAKE_MAX_ATTEMPTS = 20;
 const IDLE_HIDE_MS = 2500;
 const IFRAME_REVEAL_DELAY_MS = 650;
 const RESUME_COVER_HOLD_MS = 1200;
-const DOUBLE_TAP_WINDOW_MS = 320;
-const DOUBLE_TAP_SEEK_SEC = 5;
-const SEEK_FEEDBACK_MS = 750;
-const SHOW_PLAYER_NAV_OVERLAY = false;
 
 export function ProgramMonitor({
   activeClip,
@@ -84,11 +83,6 @@ export function ProgramMonitor({
 
   const hideOverlayTimerRef = useRef<number | null>(null);
   const iframeRevealTimerRef = useRef<number | null>(null);
-  const singleClickTimerRef = useRef<number | null>(null);
-  const seekFeedbackTimerRef = useRef<number | null>(null);
-  const lastTapRef = useRef<{ side: 'left' | 'right'; at: number } | null>(
-    null,
-  );
   const nativeCoverUntilRef = useRef(0);
   const lastYoutubeStateRef = useRef<number | null>(null);
   const awaitingPlayConfirmRef = useRef(false);
@@ -96,18 +90,17 @@ export function ProgramMonitor({
   const isKeyboardFocusRef = useRef(false);
   const isHoveringControlsRef = useRef(false);
   const isPointerInsideRef = useRef(false);
-  const lastPointerTypeRef = useRef<string>('mouse');
 
   const [isOverlayVisible, setIsOverlayVisible] = useState(!isPlaying);
   const [isIframeVisible, setIsIframeVisible] = useState(false);
-  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
-  const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
-  const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
-  const [seekFeedback, setSeekFeedback] = useState<{
-    side: 'left' | 'right';
-    totalSec: number;
-    key: number;
-  } | null>(null);
+
+  const {
+    isFullscreen,
+    isNativeFullscreen,
+    isFallbackFullscreen,
+    toggleFullscreen: handleToggleFullscreen,
+    exitFullscreen,
+  } = useFullscreen(playerStageRef);
 
   isPlayingRef.current = isPlaying;
   currentTimeRef.current = currentTime;
@@ -140,95 +133,6 @@ export function ProgramMonitor({
       iframeRevealTimerRef.current = null;
     }
   }, []);
-
-  const clearSingleClickTimer = useCallback(() => {
-    if (singleClickTimerRef.current !== null) {
-      window.clearTimeout(singleClickTimerRef.current);
-      singleClickTimerRef.current = null;
-    }
-  }, []);
-
-  const clearSeekFeedbackTimer = useCallback(() => {
-    if (seekFeedbackTimerRef.current !== null) {
-      window.clearTimeout(seekFeedbackTimerRef.current);
-      seekFeedbackTimerRef.current = null;
-    }
-  }, []);
-
-  const handleToggleFullscreen = useCallback(() => {
-    const stage = playerStageRef.current as
-      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
-      | null;
-    const doc = document as Document & {
-      webkitFullscreenElement?: Element | null;
-      webkitExitFullscreen?: () => Promise<void> | void;
-    };
-    const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
-
-    if (activeFs) {
-      if (doc.exitFullscreen) {
-        void doc.exitFullscreen().catch(() => {});
-      } else if (doc.webkitExitFullscreen) {
-        void doc.webkitExitFullscreen();
-      }
-      setIsFallbackFullscreen(false);
-      return;
-    }
-
-    if (isFallbackFullscreen) {
-      setIsFallbackFullscreen(false);
-      return;
-    }
-
-    if (stage?.requestFullscreen) {
-      void stage.requestFullscreen().catch(() => {
-        setIsFallbackFullscreen(true);
-      });
-    } else if (stage?.webkitRequestFullscreen) {
-      try {
-        const result = stage.webkitRequestFullscreen();
-        if (result && typeof (result as Promise<void>).catch === 'function') {
-          void (result as Promise<void>).catch(() => {
-            setIsFallbackFullscreen(true);
-          });
-        }
-      } catch {
-        setIsFallbackFullscreen(true);
-      }
-    } else {
-      // iOS Safari fallback: expand player stage to fill viewport
-      setIsFallbackFullscreen(true);
-    }
-  }, [isFallbackFullscreen]);
-
-  useEffect(() => {
-    const syncFullscreen = () => {
-      const doc = document as Document & {
-        webkitFullscreenElement?: Element | null;
-      };
-      const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
-      const nativeActive = Boolean(activeFs && activeFs === playerStageRef.current);
-      setIsNativeFullscreen(nativeActive);
-      if (nativeActive) {
-        setIsFallbackFullscreen(false);
-      }
-    };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && isFallbackFullscreen) {
-        setIsFallbackFullscreen(false);
-      }
-    };
-
-    document.addEventListener('fullscreenchange', syncFullscreen);
-    document.addEventListener('webkitfullscreenchange', syncFullscreen);
-    window.addEventListener('keydown', handleEscape);
-    return () => {
-      document.removeEventListener('fullscreenchange', syncFullscreen);
-      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
-      window.removeEventListener('keydown', handleEscape);
-    };
-  }, [isFallbackFullscreen]);
 
   const getRemainingNativeCoverMs = useCallback(() => {
     return Math.max(0, nativeCoverUntilRef.current - performance.now());
@@ -366,63 +270,107 @@ export function ProgramMonitor({
     return () => {
       clearHideTimer();
       clearIframeRevealTimer();
-      clearSingleClickTimer();
-      clearSeekFeedbackTimer();
       stopHandshake();
     };
-  }, [
-    clearHideTimer,
-    clearIframeRevealTimer,
-    clearSingleClickTimer,
-    clearSeekFeedbackTimer,
-    stopHandshake,
-  ]);
+  }, [clearHideTimer, clearIframeRevealTimer, stopHandshake]);
 
   // Debounce YouTube iframe mounting slightly so rapid timeline clicks/scrubbing stay smooth.
   const [debouncedClipId, setDebouncedClipId] = useState<string | null>(
     activeClip?.id ?? null,
   );
 
-  useEffect(() => {
-    hasStartedRef.current = false;
-    lastYoutubeStateRef.current = null;
-    awaitingPlayConfirmRef.current = false;
-    lastSyncedFromYoutubeRef.current = null;
-    bridgeConnectedRef.current = false;
-    youtubeTimeRef.current = 0;
-    youtubeDurationRef.current = 0;
-    lastYoutubeInfoAtRef.current = 0;
-    lastTapRef.current = null;
-    nativeCoverUntilRef.current = 0;
-    clearSingleClickTimer();
-    clearSeekFeedbackTimer();
-    setSeekFeedback(null);
-    clearIframeRevealTimer();
-    setIsIframeVisible(false);
-    clearHideTimer();
-    if (
-      !isPlayingRef.current ||
-      isPointerInsideRef.current ||
-      isKeyboardFocusRef.current
-    ) {
-      setIsOverlayVisible(true);
-    } else {
-      setIsOverlayVisible(false);
-    }
-    stopHandshake();
-    if (!activeClip) {
-      setDebouncedClipId(null);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setDebouncedClipId(activeClip.id);
-    }, 150);
-    return () => {
-      window.clearTimeout(timer);
+    const seekBySeconds = useCallback(
+      (deltaSec: number) => {
+        const now = performance.now();
+        const clip = activeClipRef.current;
+        const baseStartSec = clip?.previewStartSec ?? 0;
+        const elapsed =
+          isPlayingRef.current && lastYoutubeInfoAtRef.current > 0
+            ? (now - lastYoutubeInfoAtRef.current) / 1000
+            : 0;
+        const baseSec = youtubeTimeRef.current + elapsed;
+        const clipDur = clip ? clip.endSec - clip.startSec : 0;
+        const maxEndByClip =
+          clipDur > 0 ? baseStartSec + Math.max(0, clipDur - 0.1) : Infinity;
+        const maxEndByYoutube =
+          youtubeDurationRef.current > 0
+            ? Math.max(0, youtubeDurationRef.current - 0.1)
+            : Infinity;
+        const upperBound = Math.min(maxEndByClip, maxEndByYoutube);
+        const target = Number.isFinite(upperBound)
+          ? Math.min(Math.max(baseStartSec, baseSec + deltaSec), upperBound)
+          : Math.max(baseStartSec, baseSec + deltaSec);
+
+        youtubeTimeRef.current = target;
+        lastYoutubeInfoAtRef.current = now;
+        lastCommandAtRef.current = now;
+        sendYoutubeCommand(iframeRef.current, 'seekTo', [target, true]);
+        sendYoutubeCommand(bgIframeRef.current, 'seekTo', [target, true]);
+        if (clip) {
+          onSeekTime(clip.startSec + Math.max(0, target - baseStartSec));
+        }
+      },
+      [onSeekTime],
+    );
+
+    const handleStageSingleTap = useCallback(() => {
+      onTogglePlay();
+      showOverlay(IDLE_HIDE_MS);
+    }, [onTogglePlay, showOverlay]);
+
+    const {
+      seekFeedback,
+      handleStageClick,
+      reset: resetDoubleTap,
+    } = useDoubleTapSeek({
+      onSeek: seekBySeconds,
+      onSingleTap: handleStageSingleTap,
+    });
+
+    // Reset clip-level player state when active clip changes
+    useEffect(() => {
+      hasStartedRef.current = false;
+      lastYoutubeStateRef.current = null;
+      awaitingPlayConfirmRef.current = false;
+      lastSyncedFromYoutubeRef.current = null;
+      bridgeConnectedRef.current = false;
+      youtubeTimeRef.current = activeClip?.previewStartSec ?? 0;
+      youtubeDurationRef.current = 0;
+      lastYoutubeInfoAtRef.current = 0;
+      nativeCoverUntilRef.current = 0;
+      resetDoubleTap();
       clearIframeRevealTimer();
+      setIsIframeVisible(false);
+      clearHideTimer();
+      if (
+        !isPlayingRef.current ||
+        isPointerInsideRef.current ||
+        isKeyboardFocusRef.current
+      ) {
+        setIsOverlayVisible(true);
+      } else {
+        setIsOverlayVisible(false);
+      }
       stopHandshake();
-    };
-  }, [activeClip?.id, clearHideTimer, clearIframeRevealTimer, stopHandshake]);
+      if (!activeClip) {
+        setDebouncedClipId(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        setDebouncedClipId(activeClip.id);
+      }, 150);
+      return () => {
+        window.clearTimeout(timer);
+        clearIframeRevealTimer();
+        stopHandshake();
+      };
+    }, [
+      activeClip?.id,
+      clearHideTimer,
+      clearIframeRevealTimer,
+      resetDoubleTap,
+      stopHandshake,
+    ]);
 
   const syncYoutubePlayback = useCallback(
     (playing: boolean) => {
@@ -447,16 +395,17 @@ export function ProgramMonitor({
     [extendNativeCover],
   );
 
-  // Restart current YouTube preview to 0:00 when Prev triggers current-clip restart
+  // Restart current YouTube preview to its highlight start when Prev triggers current-clip restart
   useEffect(() => {
     if (restartSignal === 0) return;
+    const baseStartSec = activeClipRef.current?.previewStartSec ?? 0;
     lastCommandAtRef.current = performance.now();
-    youtubeTimeRef.current = 0;
+    youtubeTimeRef.current = baseStartSec;
     lastYoutubeInfoAtRef.current = performance.now();
     extendNativeCover(RESUME_COVER_HOLD_MS);
-    sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
+    sendYoutubeCommand(iframeRef.current, 'seekTo', [baseStartSec, true]);
     sendYoutubeCommand(iframeRef.current, 'playVideo');
-    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
+    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [baseStartSec, true]);
     sendYoutubeCommand(bgIframeRef.current, 'playVideo');
     if (isPointerInsideRef.current || isKeyboardFocusRef.current) {
       showOverlay(IDLE_HIDE_MS);
@@ -468,70 +417,28 @@ export function ProgramMonitor({
     if (seekSignal === 0) return;
     const clip = activeClipRef.current;
     if (!clip) return;
+    const baseStartSec = clip.previewStartSec ?? 0;
     const clipDuration = Math.max(0.5, clip.endSec - clip.startSec);
     const localOffset = Math.min(
       Math.max(0, currentTimeRef.current - clip.startSec),
       Math.max(0, clipDuration - 0.1),
     );
+    const videoTarget = baseStartSec + localOffset;
     const now = performance.now();
-    youtubeTimeRef.current = localOffset;
+    youtubeTimeRef.current = videoTarget;
     lastYoutubeInfoAtRef.current = now;
     lastCommandAtRef.current = now;
-    sendYoutubeCommand(iframeRef.current, 'seekTo', [localOffset, true]);
-    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [localOffset, true]);
+    sendYoutubeCommand(iframeRef.current, 'seekTo', [videoTarget, true]);
+    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [videoTarget, true]);
   }, [seekSignal]);
-
-  const seekBySeconds = useCallback(
-    (deltaSec: number) => {
-      const now = performance.now();
-      const clip = activeClipRef.current;
-      const elapsed =
-        isPlayingRef.current && lastYoutubeInfoAtRef.current > 0
-          ? (now - lastYoutubeInfoAtRef.current) / 1000
-          : 0;
-      const baseSec = youtubeTimeRef.current + elapsed;
-      const clipDur = clip ? clip.endSec - clip.startSec : 0;
-      const dur =
-        clipDur > 0 && youtubeDurationRef.current > 0
-          ? Math.min(clipDur, youtubeDurationRef.current)
-          : clipDur || youtubeDurationRef.current;
-      const target =
-        dur > 0
-          ? Math.min(Math.max(0, baseSec + deltaSec), Math.max(0, dur - 0.1))
-          : Math.max(0, baseSec + deltaSec);
-
-      youtubeTimeRef.current = target;
-      lastYoutubeInfoAtRef.current = now;
-      lastCommandAtRef.current = now;
-      sendYoutubeCommand(iframeRef.current, 'seekTo', [target, true]);
-      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [target, true]);
-      if (clip) {
-        onSeekTime(clip.startSec + target);
-      }
-
-      const side: 'left' | 'right' = deltaSec < 0 ? 'left' : 'right';
-      setSeekFeedback((prev) => ({
-        side,
-        totalSec:
-          prev && prev.side === side
-            ? prev.totalSec + Math.abs(deltaSec)
-            : Math.abs(deltaSec),
-        key: Date.now(),
-      }));
-      clearSeekFeedbackTimer();
-      seekFeedbackTimerRef.current = window.setTimeout(() => {
-        setSeekFeedback(null);
-      }, SEEK_FEEDBACK_MS);
-    },
-    [clearSeekFeedbackTimer, onSeekTime],
-  );
 
   const handleBgIframeLoad = useCallback(() => {
     const bgIframe = bgIframeRef.current;
     if (!bgIframe) return;
+    const baseStartSec = activeClipRef.current?.previewStartSec ?? 0;
     if (!isPlayingRef.current) {
       sendYoutubeCommand(bgIframe, 'pauseVideo');
-    } else if (youtubeTimeRef.current > 0.25) {
+    } else if (youtubeTimeRef.current > baseStartSec + 0.25) {
       sendYoutubeCommand(bgIframe, 'seekTo', [youtubeTimeRef.current, true]);
     }
     window.setTimeout(() => disableYoutubeCaptions(bgIframeRef.current), 500);
@@ -574,31 +481,12 @@ export function ProgramMonitor({
   // Listen to YouTube player events (captions disable, seamless loop, fallback state sync)
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
-      if (
-        event.origin !== 'https://www.youtube.com' &&
-        event.origin !== 'https://www.youtube-nocookie.com'
-      ) {
-        return;
-      }
+      if (!isYoutubeOrigin(event.origin)) return;
       const win = iframeRef.current?.contentWindow;
       if (!win || event.source !== win) return;
 
-      let data: {
-        event?: string;
-        info?:
-          | {
-              playerState?: number;
-              currentTime?: number;
-              duration?: number;
-            }
-          | number;
-      };
-      try {
-        data =
-          typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-      } catch {
-        return;
-      }
+      const data = parseYoutubeMessage(event.data);
+      if (!data) return;
 
       if (!bridgeConnectedRef.current) {
         bridgeConnectedRef.current = true;
@@ -648,19 +536,21 @@ export function ProgramMonitor({
         if (isInitialStart) {
           const clip = activeClipRef.current;
           if (clip) {
+            const baseStartSec = clip.previewStartSec ?? 0;
             const initialOffset = Math.max(
               0,
               currentTimeRef.current - clip.startSec,
             );
+            const targetVideoSec = baseStartSec + initialOffset;
             if (initialOffset > 0.5) {
-              youtubeTimeRef.current = initialOffset;
+              youtubeTimeRef.current = targetVideoSec;
               lastYoutubeInfoAtRef.current = performance.now();
               sendYoutubeCommand(iframeRef.current, 'seekTo', [
-                initialOffset,
+                targetVideoSec,
                 true,
               ]);
               sendYoutubeCommand(bgIframeRef.current, 'seekTo', [
-                initialOffset,
+                targetVideoSec,
                 true,
               ]);
             }
@@ -707,8 +597,9 @@ export function ProgramMonitor({
         }
       } else if (state === 0) {
         if (isPlayingRef.current) {
-          sendYoutubeCommand(iframeRef.current, 'seekTo', [0, true]);
-          sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
+          const baseStartSec = activeClipRef.current?.previewStartSec ?? 0;
+          sendYoutubeCommand(iframeRef.current, 'seekTo', [baseStartSec, true]);
+          sendYoutubeCommand(bgIframeRef.current, 'seekTo', [baseStartSec, true]);
           syncYoutubePlayback(true);
         }
       }
@@ -874,14 +765,12 @@ export function ProgramMonitor({
           }
         }}
         onPointerEnter={(event) => {
-          lastPointerTypeRef.current = event.pointerType;
           if (event.pointerType !== 'touch') {
             isPointerInsideRef.current = true;
             showOverlay(IDLE_HIDE_MS);
           }
         }}
         onPointerMove={(event) => {
-          lastPointerTypeRef.current = event.pointerType;
           if (event.pointerType !== 'touch') {
             isPointerInsideRef.current = true;
             showOverlay(IDLE_HIDE_MS);
@@ -894,50 +783,10 @@ export function ProgramMonitor({
             hideOverlayRespectingNativeCover();
           }
         }}
-        onPointerDown={(event) => {
-          lastPointerTypeRef.current = event.pointerType;
+        onPointerDown={() => {
           isKeyboardFocusRef.current = false;
         }}
-        onClick={(event) => {
-          const runSingleClick = () => {
-            onTogglePlay();
-            showOverlay(IDLE_HIDE_MS);
-          };
-
-          const rect = event.currentTarget.getBoundingClientRect();
-          const ratio =
-            rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
-          const side: 'left' | 'right' | 'center' =
-            ratio <= 0.32 ? 'left' : ratio >= 0.68 ? 'right' : 'center';
-
-          if (side === 'center') {
-            clearSingleClickTimer();
-            lastTapRef.current = null;
-            runSingleClick();
-            return;
-          }
-
-          const now = performance.now();
-          if (
-            lastTapRef.current &&
-            lastTapRef.current.side === side &&
-            now - lastTapRef.current.at <= DOUBLE_TAP_WINDOW_MS
-          ) {
-            clearSingleClickTimer();
-            lastTapRef.current = { side, at: now };
-            seekBySeconds(
-              side === 'left' ? -DOUBLE_TAP_SEEK_SEC : DOUBLE_TAP_SEEK_SEC,
-            );
-            return;
-          }
-
-          lastTapRef.current = { side, at: now };
-          clearSingleClickTimer();
-          singleClickTimerRef.current = window.setTimeout(() => {
-            singleClickTimerRef.current = null;
-            runSingleClick();
-          }, DOUBLE_TAP_WINDOW_MS);
-        }}
+        onClick={handleStageClick}
         className={`w-full select-none touch-manipulation overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
           isFallbackFullscreen
             ? 'fixed inset-0 z-50 h-dvh w-screen'
@@ -961,7 +810,10 @@ export function ProgramMonitor({
                 <iframe
                   ref={bgIframeRef}
                   key={`${activeClip.id}-preview-v-bg`}
-                  src={getYoutubePreviewEmbedUrl(activeClip.youtubeId)}
+                  src={getYoutubePreviewEmbedUrl(
+                    activeClip.youtubeId,
+                    activeClip.previewStartSec,
+                  )}
                   title=""
                   aria-hidden="true"
                   tabIndex={-1}
@@ -989,7 +841,10 @@ export function ProgramMonitor({
                 <iframe
                   ref={iframeRef}
                   key={`${activeClip.id}-preview-v`}
-                  src={getYoutubePreviewEmbedUrl(activeClip.youtubeId)}
+                  src={getYoutubePreviewEmbedUrl(
+                    activeClip.youtubeId,
+                    activeClip.previewStartSec,
+                  )}
                   title={`${activeClip.title} muted preview`}
                   referrerPolicy="strict-origin-when-cross-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -1021,7 +876,10 @@ export function ProgramMonitor({
                 <iframe
                   ref={iframeRef}
                   key={`${activeClip.id}-preview-h`}
-                  src={getYoutubePreviewEmbedUrl(activeClip.youtubeId)}
+                  src={getYoutubePreviewEmbedUrl(
+                    activeClip.youtubeId,
+                    activeClip.previewStartSec,
+                  )}
                   title={`${activeClip.title} muted preview`}
                   referrerPolicy="strict-origin-when-cross-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -1035,114 +893,8 @@ export function ProgramMonitor({
           </div>
         )}
 
-        {/* Custom Prev/Next Overlay (temporarily hidden) */}
-        {SHOW_PLAYER_NAV_OVERLAY && (
-        <div
-          className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-between px-4 transition-opacity duration-200 sm:px-6 ${
-            overlayShown ? 'opacity-100' : 'opacity-0'
-          }`}
-        >
-          <button
-            type="button"
-            disabled={!canPrevClip}
-            onPointerEnter={(event) => {
-              if (event.pointerType !== 'touch') {
-                isHoveringControlsRef.current = true;
-                clearHideTimer();
-              }
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType !== 'touch') {
-                isHoveringControlsRef.current = false;
-                if (isPlayingRef.current && !isKeyboardFocusRef.current) {
-                  scheduleHideOverlay(IDLE_HIDE_MS);
-                }
-              }
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (!canPrevClip) return;
-              onPrevClip();
-              showOverlay();
-            }}
-            aria-label={isPrevRestart ? '처음부터 다시 재생' : '이전 클립'}
-            title={prevTitle}
-            className={`relative flex h-12 w-12 items-center justify-center rounded-[28px] bg-black/30 text-white backdrop-blur-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 after:pointer-events-none after:absolute after:inset-1 after:rounded-[28px] after:bg-transparent after:transition-colors after:duration-200 after:ease-[cubic-bezier(0.05,0,0,1)] after:content-[''] hover:after:bg-white/10 active:after:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:after:bg-transparent disabled:active:after:bg-transparent ${
-              overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
-            }`}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="relative z-10 h-6 w-6 fill-current drop-shadow-[0_0_1px_rgba(0,0,0,0.8)]"
-              aria-hidden="true"
-            >
-              <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            disabled={!canNextClip}
-            onPointerEnter={(event) => {
-              if (event.pointerType !== 'touch') {
-                isHoveringControlsRef.current = true;
-                clearHideTimer();
-              }
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType !== 'touch') {
-                isHoveringControlsRef.current = false;
-                if (isPlayingRef.current && !isKeyboardFocusRef.current) {
-                  scheduleHideOverlay(IDLE_HIDE_MS);
-                }
-              }
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (!canNextClip) return;
-              onNextClip();
-              showOverlay();
-            }}
-            aria-label="다음 클립"
-            title="다음 클립 (L)"
-            className={`relative flex h-12 w-12 items-center justify-center rounded-[28px] bg-black/30 text-white backdrop-blur-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 after:pointer-events-none after:absolute after:inset-1 after:rounded-[28px] after:bg-transparent after:transition-colors after:duration-200 after:ease-[cubic-bezier(0.05,0,0,1)] after:content-[''] hover:after:bg-white/10 active:after:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:after:bg-transparent disabled:active:after:bg-transparent ${
-              overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
-            }`}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="relative z-10 h-6 w-6 fill-current drop-shadow-[0_0_1px_rgba(0,0,0,0.8)]"
-              aria-hidden="true"
-            >
-              <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
-            </svg>
-          </button>
-        </div>
-        )}
-
-        {/* Double-tap / double-click ±10s seek visual feedback */}
-        {seekFeedback && (
-          <div
-            key={seekFeedback.key}
-            className={`pointer-events-none absolute inset-y-0 z-20 flex w-[34%] items-center justify-center bg-white/10 backdrop-blur-[2px] ${
-              seekFeedback.side === 'left'
-                ? 'left-0 rounded-r-full'
-                : 'right-0 rounded-l-full'
-            }`}
-          >
-            <div className="flex flex-col items-center gap-1 rounded-full bg-black/55 px-4 py-2.5 text-white shadow-lg backdrop-blur-md">
-              {seekFeedback.side === 'left' ? (
-                <Rewind className="h-5 w-5 fill-current" />
-              ) : (
-                <FastForward className="h-5 w-5 fill-current" />
-              )}
-              <span className="font-mono text-xs font-semibold tabular-nums">
-                {seekFeedback.side === 'left' ? '-' : '+'}
-                {seekFeedback.totalSec}초
-              </span>
-            </div>
-          </div>
-        )}
+        {/* Double-tap / double-click ±5s seek visual feedback */}
+        <SeekFeedbackOverlay feedback={seekFeedback} />
 
         {/* Bottom-right Controls: Standalone Sound Player + Fullscreen (always visible) */}
         <div
@@ -1166,16 +918,7 @@ export function ProgramMonitor({
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              const doc = document as Document & {
-                webkitFullscreenElement?: Element | null;
-                webkitExitFullscreen?: () => Promise<void> | void;
-              };
-              if (doc.fullscreenElement && doc.exitFullscreen) {
-                void doc.exitFullscreen().catch(() => {});
-              } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
-                void doc.webkitExitFullscreen();
-              }
-              setIsFallbackFullscreen(false);
+              exitFullscreen();
               onOpenModal(activeClip);
             }}
             aria-label={`Open ${activeClip.title} with sound`}

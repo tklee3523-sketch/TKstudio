@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ExternalLink,
-  FastForward,
   Maximize,
   Minimize,
   Pause,
   Play,
-  Rewind,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { useDoubleTapSeek } from '../hooks/useDoubleTapSeek';
+import { useFullscreen } from '../hooks/useFullscreen';
+import { useIsPortrait } from '../hooks/useIsPortrait';
 import type { TimelineClip } from '../types/portfolio';
 import {
   disableYoutubeCaptions,
@@ -20,8 +22,11 @@ import {
   getYoutubePreviewEmbedUrl,
   getYoutubeWatchUrl,
   initYoutubePlayerBridge,
+  isYoutubeOrigin,
+  parseYoutubeMessage,
   sendYoutubeCommand,
 } from '../utils/youtube';
+import { SeekFeedbackOverlay } from './SeekFeedbackOverlay';
 import { ThumbnailImage } from './ThumbnailImage';
 
 interface VideoModalProps {
@@ -40,10 +45,6 @@ const IDLE_HIDE_MS = 2500;
 const IFRAME_REVEAL_DELAY_MS = 650;
 const RESUME_COVER_HOLD_MS = 1200;
 const RESTART_THRESHOLD_SEC = 3;
-const DOUBLE_TAP_WINDOW_MS = 320;
-const DOUBLE_TAP_SEEK_SEC = 5;
-const SEEK_FEEDBACK_MS = 750;
-const SHOW_PLAYER_NAV_OVERLAY = false;
 
 export function VideoModal({
   clip,
@@ -53,6 +54,8 @@ export function VideoModal({
   onNextClip,
   onClose,
 }: VideoModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
   const playerStageRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const bgIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -64,11 +67,6 @@ export function VideoModal({
 
   const hideOverlayTimerRef = useRef<number | null>(null);
   const iframeRevealTimerRef = useRef<number | null>(null);
-  const singleClickTimerRef = useRef<number | null>(null);
-  const seekFeedbackTimerRef = useRef<number | null>(null);
-  const lastTapRef = useRef<{ side: 'left' | 'right'; at: number } | null>(
-    null,
-  );
   const nativeCoverUntilRef = useRef(0);
   const lastYoutubeStateRef = useRef<number | null>(null);
   const awaitingPlayConfirmRef = useRef(false);
@@ -86,19 +84,16 @@ export function VideoModal({
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [isOverlayVisible, setIsOverlayVisible] = useState(false);
   const [isIframeVisible, setIsIframeVisible] = useState(false);
-  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
-  const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
-  const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
-  const [isPortrait, setIsPortrait] = useState(() =>
-    typeof window !== 'undefined'
-      ? window.matchMedia('(orientation: portrait)').matches
-      : false,
-  );
-  const [seekFeedback, setSeekFeedback] = useState<{
-    side: 'left' | 'right';
-    totalSec: number;
-    key: number;
-  } | null>(null);
+
+  const isPortrait = useIsPortrait();
+  const {
+    isFullscreen,
+    isFallbackFullscreen,
+    toggleFullscreen: handleToggleFullscreen,
+    setIsFallbackFullscreen,
+  } = useFullscreen(playerStageRef, { handleEscape: false });
+
+  useDialogFocus(Boolean(clip), dialogRef);
 
   const isPlayingRef = useRef(isPlaying);
   const isScrubbingRef = useRef(isScrubbing);
@@ -136,101 +131,6 @@ export function VideoModal({
       window.clearTimeout(iframeRevealTimerRef.current);
       iframeRevealTimerRef.current = null;
     }
-  }, []);
-
-  const clearSingleClickTimer = useCallback(() => {
-    if (singleClickTimerRef.current !== null) {
-      window.clearTimeout(singleClickTimerRef.current);
-      singleClickTimerRef.current = null;
-    }
-  }, []);
-
-  const clearSeekFeedbackTimer = useCallback(() => {
-    if (seekFeedbackTimerRef.current !== null) {
-      window.clearTimeout(seekFeedbackTimerRef.current);
-      seekFeedbackTimerRef.current = null;
-    }
-  }, []);
-
-  const handleToggleFullscreen = useCallback(() => {
-    const stage = playerStageRef.current as
-      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
-      | null;
-    const doc = document as Document & {
-      webkitFullscreenElement?: Element | null;
-      webkitExitFullscreen?: () => Promise<void> | void;
-    };
-    const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
-
-    if (activeFs) {
-      if (doc.exitFullscreen) {
-        void doc.exitFullscreen().catch(() => {});
-      } else if (doc.webkitExitFullscreen) {
-        void doc.webkitExitFullscreen();
-      }
-      setIsFallbackFullscreen(false);
-      return;
-    }
-
-    if (isFallbackFullscreen) {
-      setIsFallbackFullscreen(false);
-      return;
-    }
-
-    if (stage?.requestFullscreen) {
-      void stage.requestFullscreen().catch(() => {
-        setIsFallbackFullscreen(true);
-      });
-    } else if (stage?.webkitRequestFullscreen) {
-      try {
-        const result = stage.webkitRequestFullscreen();
-        if (result && typeof (result as Promise<void>).catch === 'function') {
-          void (result as Promise<void>).catch(() => {
-            setIsFallbackFullscreen(true);
-          });
-        }
-      } catch {
-        setIsFallbackFullscreen(true);
-      }
-    } else {
-      setIsFallbackFullscreen(true);
-    }
-  }, [isFallbackFullscreen]);
-
-  useEffect(() => {
-    const syncFullscreen = () => {
-      const doc = document as Document & {
-        webkitFullscreenElement?: Element | null;
-      };
-      const activeFs = doc.fullscreenElement ?? doc.webkitFullscreenElement;
-      const nativeActive = Boolean(activeFs && activeFs === playerStageRef.current);
-      setIsNativeFullscreen(nativeActive);
-      if (nativeActive) {
-        setIsFallbackFullscreen(false);
-      }
-    };
-
-    document.addEventListener('fullscreenchange', syncFullscreen);
-    document.addEventListener('webkitfullscreenchange', syncFullscreen);
-    return () => {
-      document.removeEventListener('fullscreenchange', syncFullscreen);
-      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mql = window.matchMedia('(orientation: portrait)');
-    const syncOrientation = () => {
-      setIsPortrait(mql.matches || window.innerHeight > window.innerWidth);
-    };
-    syncOrientation();
-    mql.addEventListener('change', syncOrientation);
-    window.addEventListener('resize', syncOrientation);
-    return () => {
-      mql.removeEventListener('change', syncOrientation);
-      window.removeEventListener('resize', syncOrientation);
-    };
   }, []);
 
   const getRemainingNativeCoverMs = useCallback(() => {
@@ -315,6 +215,95 @@ export function VideoModal({
     [clearHideTimer, scheduleHideOverlay],
   );
 
+  const seekByDoubleTap = useCallback((deltaSec: number) => {
+    const dur = durationRef.current;
+    const clamped =
+      dur > 0
+        ? Math.min(Math.max(0, currentTimeRef.current + deltaSec), dur)
+        : Math.max(0, currentTimeRef.current + deltaSec);
+    currentTimeRef.current = clamped;
+    setCurrentTime(clamped);
+    lastInfoTimeAtRef.current = performance.now();
+    sendYoutubeCommand(iframeRef.current, 'seekTo', [clamped, true]);
+    sendYoutubeCommand(bgIframeRef.current, 'seekTo', [clamped, true]);
+  }, []);
+
+  const handleTogglePlay = useCallback(() => {
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    lastCommandAtRef.current = performance.now();
+    // If browser blocked initial unmuted autoplay, clicking Play/Pause retries playback under user gesture
+    if (
+      isPlayingRef.current &&
+      !hasStartedRef.current &&
+      lastYoutubeStateRef.current !== 1
+    ) {
+      awaitingPlayConfirmRef.current = true;
+      extendNativeCover(RESUME_COVER_HOLD_MS);
+      sendYoutubeCommand(iframe, 'playVideo');
+      sendYoutubeCommand(bgIframeRef.current, 'playVideo');
+      showOverlay(RESUME_COVER_HOLD_MS);
+      return;
+    }
+    if (isPlayingRef.current) {
+      awaitingPlayConfirmRef.current = false;
+      clearIframeRevealTimer();
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      sendYoutubeCommand(iframe, 'pauseVideo');
+      sendYoutubeCommand(bgIframeRef.current, 'pauseVideo');
+      clearHideTimer();
+      setIsOverlayVisible(true);
+      return;
+    }
+
+    const dur = durationRef.current;
+    if (dur > 0 && currentTimeRef.current >= dur - 0.35) {
+      setCurrentTime(0);
+      sendYoutubeCommand(iframe, 'seekTo', [0, true]);
+      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
+    }
+    if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) {
+      awaitingPlayConfirmRef.current = true;
+    }
+    extendNativeCover(RESUME_COVER_HOLD_MS);
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+    sendYoutubeCommand(iframe, 'playVideo');
+    sendYoutubeCommand(bgIframeRef.current, 'playVideo');
+    showOverlay(RESUME_COVER_HOLD_MS);
+  }, [clearHideTimer, clearIframeRevealTimer, extendNativeCover, showOverlay]);
+
+  const handleStageSingleTap = useCallback(() => {
+    if (lastPointerTypeRef.current === 'touch') {
+      if (!isPlayingRef.current) {
+        handleTogglePlay();
+        return;
+      }
+      if (!isOverlayVisible) {
+        showOverlay(IDLE_HIDE_MS);
+      } else {
+        hideOverlayRespectingNativeCover();
+      }
+      return;
+    }
+    handleTogglePlay();
+  }, [
+    handleTogglePlay,
+    hideOverlayRespectingNativeCover,
+    isOverlayVisible,
+    showOverlay,
+  ]);
+
+  const {
+    seekFeedback,
+    handleStageClick,
+    reset: resetDoubleTap,
+  } = useDoubleTapSeek({
+    onSeek: seekByDoubleTap,
+    onSingleTap: handleStageSingleTap,
+  });
+
   // Reset playback state when switching clips or opening modal
   useEffect(() => {
     if (!clip) return;
@@ -325,11 +314,8 @@ export function VideoModal({
     setIsScrubbing(false);
     setScrubTime(null);
     clearIframeRevealTimer();
-    clearSingleClickTimer();
-    clearSeekFeedbackTimer();
-    setSeekFeedback(null);
+    resetDoubleTap();
     setIsFallbackFullscreen(false);
-    lastTapRef.current = null;
     setIsIframeVisible(false);
     hasStartedRef.current = false;
     lastYoutubeStateRef.current = null;
@@ -344,8 +330,7 @@ export function VideoModal({
     stopHandshake();
     return () => {
       clearIframeRevealTimer();
-      clearSingleClickTimer();
-      clearSeekFeedbackTimer();
+      resetDoubleTap();
       clearHideTimer();
       stopHandshake();
     };
@@ -355,8 +340,8 @@ export function VideoModal({
     stopHandshake,
     clearHideTimer,
     clearIframeRevealTimer,
-    clearSingleClickTimer,
-    clearSeekFeedbackTimer,
+    resetDoubleTap,
+    setIsFallbackFullscreen,
   ]);
 
   // Persist overlay when paused or scrubbing; auto-hide after idle when playing
@@ -421,52 +406,6 @@ export function VideoModal({
     window.setTimeout(() => disableYoutubeCaptions(iframeRef.current), 1500);
   }, [stopHandshake]);
 
-  const handleTogglePlay = useCallback(() => {
-    const iframe = iframeRef.current;
-    if (!iframe) return;
-    lastCommandAtRef.current = performance.now();
-    // If browser blocked initial unmuted autoplay, clicking Play/Pause retries playback under user gesture
-    if (
-      isPlayingRef.current &&
-      !hasStartedRef.current &&
-      lastYoutubeStateRef.current !== 1
-    ) {
-      awaitingPlayConfirmRef.current = true;
-      extendNativeCover(RESUME_COVER_HOLD_MS);
-      sendYoutubeCommand(iframe, 'playVideo');
-      sendYoutubeCommand(bgIframeRef.current, 'playVideo');
-      showOverlay(RESUME_COVER_HOLD_MS);
-      return;
-    }
-    if (isPlayingRef.current) {
-      awaitingPlayConfirmRef.current = false;
-      clearIframeRevealTimer();
-      isPlayingRef.current = false;
-      setIsPlaying(false);
-      sendYoutubeCommand(iframe, 'pauseVideo');
-      sendYoutubeCommand(bgIframeRef.current, 'pauseVideo');
-      clearHideTimer();
-      setIsOverlayVisible(true);
-      return;
-    }
-
-    const dur = durationRef.current;
-    if (dur > 0 && currentTimeRef.current >= dur - 0.35) {
-      setCurrentTime(0);
-      sendYoutubeCommand(iframe, 'seekTo', [0, true]);
-      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [0, true]);
-    }
-    if (hasStartedRef.current && lastYoutubeStateRef.current !== 1) {
-      awaitingPlayConfirmRef.current = true;
-    }
-    extendNativeCover(RESUME_COVER_HOLD_MS);
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-    sendYoutubeCommand(iframe, 'playVideo');
-    sendYoutubeCommand(bgIframeRef.current, 'playVideo');
-    showOverlay(RESUME_COVER_HOLD_MS);
-  }, [clearHideTimer, clearIframeRevealTimer, extendNativeCover, showOverlay]);
-
   const handleToggleMute = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe) return;
@@ -499,43 +438,6 @@ export function VideoModal({
     },
     [extendNativeCover, showOverlay],
   );
-
-  const seekByDoubleTap = useCallback(
-    (deltaSec: number) => {
-      const dur = durationRef.current;
-      const clamped =
-        dur > 0
-          ? Math.min(Math.max(0, currentTimeRef.current + deltaSec), dur)
-          : Math.max(0, currentTimeRef.current + deltaSec);
-      currentTimeRef.current = clamped;
-      setCurrentTime(clamped);
-      lastInfoTimeAtRef.current = performance.now();
-      sendYoutubeCommand(iframeRef.current, 'seekTo', [clamped, true]);
-      sendYoutubeCommand(bgIframeRef.current, 'seekTo', [clamped, true]);
-
-      const side: 'left' | 'right' = deltaSec < 0 ? 'left' : 'right';
-      setSeekFeedback((prev) => ({
-        side,
-        totalSec:
-          prev && prev.side === side
-            ? prev.totalSec + Math.abs(deltaSec)
-            : Math.abs(deltaSec),
-        key: Date.now(),
-      }));
-      clearSeekFeedbackTimer();
-      seekFeedbackTimerRef.current = window.setTimeout(() => {
-        setSeekFeedback(null);
-      }, SEEK_FEEDBACK_MS);
-    },
-    [clearSeekFeedbackTimer],
-  );
-
-  const modalRestartThreshold =
-    duration > 0
-      ? Math.min(RESTART_THRESHOLD_SEC, duration / 2)
-      : RESTART_THRESHOLD_SEC;
-  const isPrevRestart = currentTime >= modalRestartThreshold;
-  const canPrev = isPrevRestart || canGoPrevClip;
 
   const handlePrevAction = useCallback(() => {
     const dur = durationRef.current;
@@ -593,32 +495,12 @@ export function VideoModal({
     if (!clip) return;
 
     const handleMessage = (event: MessageEvent) => {
-      if (
-        event.origin !== 'https://www.youtube.com' &&
-        event.origin !== 'https://www.youtube-nocookie.com'
-      ) {
-        return;
-      }
+      if (!isYoutubeOrigin(event.origin)) return;
       const win = iframeRef.current?.contentWindow;
       if (!win || event.source !== win) return;
 
-      let data: {
-        event?: string;
-        info?:
-          | {
-              playerState?: number;
-              currentTime?: number;
-              duration?: number;
-              muted?: boolean;
-            }
-          | number;
-      };
-      try {
-        data =
-          typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-      } catch {
-        return;
-      }
+      const data = parseYoutubeMessage(event.data);
+      if (!data) return;
 
       if (!bridgeConnectedRef.current) {
         bridgeConnectedRef.current = true;
@@ -776,12 +658,9 @@ export function VideoModal({
     };
   }, [isScrubbing, getTimeFromPointerX, seekToSeconds]);
 
-  // Body scroll lock & Modal keyboard shortcuts
+  // Modal keyboard shortcuts (body scroll lock & focus trap handled by useDialogFocus)
   useEffect(() => {
     if (!clip) return;
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -831,7 +710,6 @@ export function VideoModal({
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [
@@ -852,17 +730,16 @@ export function VideoModal({
   const progressPercent =
     duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
   const overlayShown = !isPlaying || isScrubbing || isOverlayVisible;
-  const prevTitle = isPrevRestart
-    ? '처음부터 다시 재생 (J)'
-    : '이전 클립 (J)';
 
   return (
     <AnimatePresence>
       {clip && (
         <motion.div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-label={clip.title}
+          aria-labelledby={titleId}
+          tabIndex={-1}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -892,9 +769,12 @@ export function VideoModal({
             {!isFallbackFullscreen && (
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
               <div className="min-w-0">
-                <p className="truncate font-display text-sm font-semibold text-white sm:text-base">
+                <h2
+                  id={titleId}
+                  className="truncate font-display text-sm font-semibold text-white sm:text-base"
+                >
                   {clip.title}
-                </p>
+                </h2>
                 <p className="truncate font-mono text-[10px] uppercase tracking-wider text-zinc-400">
                   {clip.trackCode} · {clip.role} · {clip.year} · {clip.aspect}
                 </p>
@@ -1012,59 +892,7 @@ export function VideoModal({
                 lastPointerTypeRef.current = event.pointerType;
                 isKeyboardFocusRef.current = false;
               }}
-              onClick={(event) => {
-                const runSingleClick = () => {
-                  if (lastPointerTypeRef.current === 'touch') {
-                    if (!isPlayingRef.current) {
-                      handleTogglePlay();
-                      return;
-                    }
-                    if (!isOverlayVisible) {
-                      showOverlay(IDLE_HIDE_MS);
-                    } else {
-                      hideOverlayRespectingNativeCover();
-                    }
-                    return;
-                  }
-                  handleTogglePlay();
-                };
-
-                const rect = event.currentTarget.getBoundingClientRect();
-                const ratio =
-                  rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
-                const side: 'left' | 'right' | 'center' =
-                  ratio <= 0.32 ? 'left' : ratio >= 0.68 ? 'right' : 'center';
-
-                if (side === 'center') {
-                  clearSingleClickTimer();
-                  lastTapRef.current = null;
-                  runSingleClick();
-                  return;
-                }
-
-                const now = performance.now();
-                if (
-                  lastTapRef.current &&
-                  lastTapRef.current.side === side &&
-                  now - lastTapRef.current.at <= DOUBLE_TAP_WINDOW_MS
-                ) {
-                  clearSingleClickTimer();
-                  lastTapRef.current = { side, at: now };
-                  seekByDoubleTap(
-                    side === 'left'
-                      ? -DOUBLE_TAP_SEEK_SEC
-                      : DOUBLE_TAP_SEEK_SEC,
-                  );
-                  return;
-                }
-
-                lastTapRef.current = { side, at: now };
-                clearSingleClickTimer();
-                singleClickTimerRef.current = window.setTimeout(() => {
-                  singleClickTimerRef.current = null;
-                  runSingleClick();
-                }, DOUBLE_TAP_WINDOW_MS);
-              }}
+              onClick={handleStageClick}
               className={`relative w-full select-none touch-manipulation overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 ${
                 isPlaying && !overlayShown ? 'cursor-none' : 'cursor-pointer'
               } ${
@@ -1150,119 +978,8 @@ export function VideoModal({
                 </>
               )}
 
-              {/* Custom Prev/Next Overlay (temporarily hidden) */}
-              {SHOW_PLAYER_NAV_OVERLAY && (
-              <div
-                className={`pointer-events-none absolute inset-0 z-20 flex items-center justify-between px-4 transition-opacity duration-200 sm:px-6 ${
-                  overlayShown ? 'opacity-100' : 'opacity-0'
-                }`}
-              >
-                <button
-                  type="button"
-                  disabled={!canPrev}
-                  onPointerEnter={(event) => {
-                    if (event.pointerType !== 'touch') {
-                      isHoveringControlsRef.current = true;
-                      clearHideTimer();
-                    }
-                  }}
-                  onPointerLeave={(event) => {
-                    if (event.pointerType !== 'touch') {
-                      isHoveringControlsRef.current = false;
-                      if (
-                        isPlayingRef.current &&
-                        !isScrubbingRef.current &&
-                        !isKeyboardFocusRef.current
-                      ) {
-                        scheduleHideOverlay(IDLE_HIDE_MS);
-                      }
-                    }
-                  }}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (!canPrev) return;
-                    handlePrevAction();
-                  }}
-                  aria-label={isPrevRestart ? '처음부터 다시 재생' : '이전 클립'}
-                  title={prevTitle}
-                  className={`relative flex h-12 w-12 items-center justify-center rounded-[28px] bg-black/30 text-white backdrop-blur-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 after:pointer-events-none after:absolute after:inset-1 after:rounded-[28px] after:bg-transparent after:transition-colors after:duration-200 after:ease-[cubic-bezier(0.05,0,0,1)] after:content-[''] hover:after:bg-white/10 active:after:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:after:bg-transparent disabled:active:after:bg-transparent ${
-                    overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
-                  }`}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="relative z-10 h-6 w-6 fill-current drop-shadow-[0_0_1px_rgba(0,0,0,0.8)]"
-                    aria-hidden="true"
-                  >
-                    <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
-                  </svg>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!canNextClip}
-                  onPointerEnter={(event) => {
-                    if (event.pointerType !== 'touch') {
-                      isHoveringControlsRef.current = true;
-                      clearHideTimer();
-                    }
-                  }}
-                  onPointerLeave={(event) => {
-                    if (event.pointerType !== 'touch') {
-                      isHoveringControlsRef.current = false;
-                      if (
-                        isPlayingRef.current &&
-                        !isScrubbingRef.current &&
-                        !isKeyboardFocusRef.current
-                      ) {
-                        scheduleHideOverlay(IDLE_HIDE_MS);
-                      }
-                    }
-                  }}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleNextAction();
-                  }}
-                  aria-label="다음 클립"
-                  title="다음 클립 (L)"
-                  className={`relative flex h-12 w-12 items-center justify-center rounded-[28px] bg-black/30 text-white backdrop-blur-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 after:pointer-events-none after:absolute after:inset-1 after:rounded-[28px] after:bg-transparent after:transition-colors after:duration-200 after:ease-[cubic-bezier(0.05,0,0,1)] after:content-[''] hover:after:bg-white/10 active:after:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:after:bg-transparent disabled:active:after:bg-transparent ${
-                    overlayShown ? 'pointer-events-auto' : 'pointer-events-none'
-                  }`}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="relative z-10 h-6 w-6 fill-current drop-shadow-[0_0_1px_rgba(0,0,0,0.8)]"
-                    aria-hidden="true"
-                  >
-                    <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
-                  </svg>
-                </button>
-              </div>
-              )}
-
-              {/* Double-tap / double-click ±10s seek visual feedback */}
-              {seekFeedback && (
-                <div
-                  key={seekFeedback.key}
-                  className={`pointer-events-none absolute inset-y-0 z-20 flex w-[34%] items-center justify-center bg-white/10 backdrop-blur-[2px] ${
-                    seekFeedback.side === 'left'
-                      ? 'left-0 rounded-r-full'
-                      : 'right-0 rounded-l-full'
-                  }`}
-                >
-                  <div className="flex flex-col items-center gap-1 rounded-full bg-black/55 px-4 py-2.5 text-white shadow-lg backdrop-blur-md">
-                    {seekFeedback.side === 'left' ? (
-                      <Rewind className="h-5 w-5 fill-current" />
-                    ) : (
-                      <FastForward className="h-5 w-5 fill-current" />
-                    )}
-                    <span className="font-mono text-xs font-semibold tabular-nums">
-                      {seekFeedback.side === 'left' ? '-' : '+'}
-                      {seekFeedback.totalSec}초
-                    </span>
-                  </div>
-                </div>
-              )}
+              {/* Double-tap / double-click ±5s seek visual feedback */}
+              <SeekFeedbackOverlay feedback={seekFeedback} />
 
               {/* Bottom Playback Bar Overlay — synchronized with native-like show/persist UX */}
               <div

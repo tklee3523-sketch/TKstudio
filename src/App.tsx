@@ -391,13 +391,24 @@ export function App() {
       id="top"
       className="studio-shell bg-[#09090B] text-zinc-100"
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-zinc-100 focus:px-3 focus:py-1.5 focus:font-mono focus:text-xs focus:font-semibold focus:text-zinc-950 focus:shadow-lg"
+      >
+        본문으로 건너뛰기
+      </a>
+
       <Header
         activeCategory={activeCategory}
         onSelectCategory={handleSelectCategory}
         totalCount={activeClips.length}
       />
 
-      <main className="studio-main mx-auto w-full max-w-[1600px] px-3 pb-10 pt-32 sm:px-5 md:pt-20">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="studio-main mx-auto w-full max-w-[1600px] px-3 pb-10 pt-32 focus:outline-none sm:px-5 md:pt-20"
+      >
         {/* Compact Positioning Strip — Work-First */}
         <div className="studio-positioning-strip mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5">
           <p className="text-xs text-zinc-400 sm:text-sm">

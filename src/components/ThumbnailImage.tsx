@@ -46,7 +46,9 @@ export function ThumbnailImage({
     <img
       src={src}
       alt={alt}
+      aria-hidden={alt === '' ? true : undefined}
       loading={loading}
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => {
         if (index < candidates.length - 1) {
